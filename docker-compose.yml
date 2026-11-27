@@ -1,0 +1,23 @@
+# Local development database for the CORPORATE expense tracker only.
+# Start:  docker compose up -d        Stop:  docker compose down        Wipe data:  docker compose down -v
+# Uses its own port (5433) and database name so it can never be confused with another system.
+services:
+  db:
+    image: postgres:16
+    container_name: corp-expense-db
+    environment:
+      POSTGRES_USER: corp
+      POSTGRES_PASSWORD: corp_local_only
+      POSTGRES_DB: corp_expense_dev
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - corp_expense_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U corp -d corp_expense_dev"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  corp_expense_pgdata:

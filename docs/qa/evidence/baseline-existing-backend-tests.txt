@@ -1,0 +1,954 @@
+[mail] provider: log
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchaa4740e-1@example.test
+Subject: Welcome to Family Expense Tracker
+
+Welcome, Flow Tester!
+
+Your account is ready. To get started:
+1. Create your family group (or join one with an invite code).
+2. Add your income and set a monthly budget.
+3. Add expenses from the web or your phone.
+
+Open the app: http://localhost:3000
+
+If you didn't create this account, ignore this email.
+
+▶ income, expense, dashboard and history flow
+  ✔ starts with empty income, history and dashboard totals (103.2136ms)
+  ✔ creates income and an expense and exposes them in lists and dashboard totals (121.1511ms)
+  ✔ updates the income total everywhere (58.5516ms)
+  ✔ deletes both records and restores empty totals (64.8844ms)
+✔ income, expense, dashboard and history flow (7314.6308ms)
+[mail] provider: log
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchb2983d4-1@example.test
+Subject: Welcome to Family Expense Tracker
+
+Welcome, Invite Admin!
+
+Your account is ready. To get started:
+1. Create your family group (or join one with an invite code).
+2. Add your income and set a monthly budget.
+3. Add expenses from the web or your phone.
+
+Open the app: http://localhost:3000
+
+If you didn't create this account, ignore this email.
+
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchb2983d4-2@example.test
+Subject: Welcome to Family Expense Tracker
+
+Welcome, Invite Member!
+
+Your account is ready. To get started:
+1. Create your family group (or join one with an invite code).
+2. Add your income and set a monthly budget.
+3. Add expenses from the web or your phone.
+
+Open the app: http://localhost:3000
+
+If you didn't create this account, ignore this email.
+
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchb2983d4-2@example.test
+Subject: Invite Admin invited you to Invite Family on Family Expense Tracker
+
+Invite Admin invited you to join "Invite Family" on Family Expense Tracker.
+
+Your verification code: 8L3K-LF58
+
+1. Create an account or log in with pmtest-mwuadchb2983d4-2@example.test
+2. Choose "Join with an invite code" and enter the code above
+
+Or join with one click:
+http://localhost:3000/join?token=bf8b493a89293139b118bd5cedf70927807d830878237b1d&email=pmtest-mwuadchb2983d4-2%40example.test
+
+The code works only with pmtest-mwuadchb2983d4-2@example.test, only once, and expires in 7 days. If you don't know Invite Admin, ignore this email.
+
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchb2983d4-3@example.test
+Subject: Welcome to Family Expense Tracker
+
+Welcome, Guest One!
+
+Your account is ready. To get started:
+1. Create your family group (or join one with an invite code).
+2. Add your income and set a monthly budget.
+3. Add expenses from the web or your phone.
+
+Open the app: http://localhost:3000
+
+If you didn't create this account, ignore this email.
+
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchb2983d4-3@example.test
+Subject: Invite Admin invited you to Invite Family on Family Expense Tracker
+
+Invite Admin invited you to join "Invite Family" on Family Expense Tracker.
+
+Your verification code: GWMJ-X5T2
+
+1. Create an account or log in with pmtest-mwuadchb2983d4-3@example.test
+2. Choose "Join with an invite code" and enter the code above
+
+Or join with one click:
+http://localhost:3000/join?token=ec2c283b67657baa32fb370918e3ea6daec49bd599d94f16&email=pmtest-mwuadchb2983d4-3%40example.test
+
+The code works only with pmtest-mwuadchb2983d4-3@example.test, only once, and expires in 7 days. If you don't know Invite Admin, ignore this email.
+
+▶ creating an invite
+  ✔ returns a short verification code and a join link, but not the long token (553.4281ms)
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchb2983d4-4@example.test
+Subject: Welcome to Family Expense Tracker
+
+Welcome, Guest Hash!
+
+Your account is ready. To get started:
+1. Create your family group (or join one with an invite code).
+2. Add your income and set a monthly budget.
+3. Add expenses from the web or your phone.
+
+Open the app: http://localhost:3000
+
+If you didn't create this account, ignore this email.
+
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchb2983d4-4@example.test
+Subject: Invite Admin invited you to Invite Family on Family Expense Tracker
+
+Invite Admin invited you to join "Invite Family" on Family Expense Tracker.
+
+Your verification code: BGEG-BUP6
+
+1. Create an account or log in with pmtest-mwuadchb2983d4-4@example.test
+2. Choose "Join with an invite code" and enter the code above
+
+Or join with one click:
+http://localhost:3000/join?token=8a912e6989008cc7a5fd362708c1535cea671fb5d5d37303&email=pmtest-mwuadchb2983d4-4%40example.test
+
+The code works only with pmtest-mwuadchb2983d4-4@example.test, only once, and expires in 7 days. If you don't know Invite Admin, ignore this email.
+
+  ✔ stores only a hash of the code, never the code itself (547.2507ms)
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchb2983d4-5@example.test
+Subject: Welcome to Family Expense Tracker
+
+Welcome, Guest Nope!
+
+Your account is ready. To get started:
+1. Create your family group (or join one with an invite code).
+2. Add your income and set a monthly budget.
+3. Add expenses from the web or your phone.
+
+Open the app: http://localhost:3000
+
+If you didn't create this account, ignore this email.
+
+  ✔ only the family admin can invite (522.3616ms)
+  ✔ refuses someone who is already a member (15.0831ms)
+  ✔ refuses a bad email (14.5474ms)
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchb2983d4-6@example.test
+Subject: Welcome to Family Expense Tracker
+
+Welcome, Guest Twice!
+
+Your account is ready. To get started:
+1. Create your family group (or join one with an invite code).
+2. Add your income and set a monthly budget.
+3. Add expenses from the web or your phone.
+
+Open the app: http://localhost:3000
+
+If you didn't create this account, ignore this email.
+
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchb2983d4-6@example.test
+Subject: Invite Admin invited you to Invite Family on Family Expense Tracker
+
+Invite Admin invited you to join "Invite Family" on Family Expense Tracker.
+
+Your verification code: R8G7-5HHF
+
+1. Create an account or log in with pmtest-mwuadchb2983d4-6@example.test
+2. Choose "Join with an invite code" and enter the code above
+
+Or join with one click:
+http://localhost:3000/join?token=6d3181b453e7df51eda05788ef50342661d19f45a674f0ae&email=pmtest-mwuadchb2983d4-6%40example.test
+
+The code works only with pmtest-mwuadchb2983d4-6@example.test, only once, and expires in 7 days. If you don't know Invite Admin, ignore this email.
+
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchb2983d4-6@example.test
+Subject: Invite Admin invited you to Invite Family on Family Expense Tracker
+
+Invite Admin invited you to join "Invite Family" on Family Expense Tracker.
+
+Your verification code: 2UC6-MTBQ
+
+1. Create an account or log in with pmtest-mwuadchb2983d4-6@example.test
+2. Choose "Join with an invite code" and enter the code above
+
+Or join with one click:
+http://localhost:3000/join?token=c277904eb6e54eca9546a690e7d82bcb28ae8115e78a9950&email=pmtest-mwuadchb2983d4-6%40example.test
+
+The code works only with pmtest-mwuadchb2983d4-6@example.test, only once, and expires in 7 days. If you don't know Invite Admin, ignore this email.
+
+  ✔ a new invite replaces the earlier one for the same person (605.0819ms)
+✔ creating an invite (3906.2632ms)
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchb2983d4-7@example.test
+Subject: Welcome to Family Expense Tracker
+
+Welcome, Guest Joins!
+
+Your account is ready. To get started:
+1. Create your family group (or join one with an invite code).
+2. Add your income and set a monthly budget.
+3. Add expenses from the web or your phone.
+
+Open the app: http://localhost:3000
+
+If you didn't create this account, ignore this email.
+
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchb2983d4-7@example.test
+Subject: Invite Admin invited you to Invite Family on Family Expense Tracker
+
+Invite Admin invited you to join "Invite Family" on Family Expense Tracker.
+
+Your verification code: UBPQ-NLLR
+
+1. Create an account or log in with pmtest-mwuadchb2983d4-7@example.test
+2. Choose "Join with an invite code" and enter the code above
+
+Or join with one click:
+http://localhost:3000/join?token=c2364f25542ff671ed18f592cbd7de21c145cf3c2895298d&email=pmtest-mwuadchb2983d4-7%40example.test
+
+The code works only with pmtest-mwuadchb2983d4-7@example.test, only once, and expires in 7 days. If you don't know Invite Admin, ignore this email.
+
+▶ joining with the verification code
+  ✔ works with the invited email and puts the person in the family (608.2249ms)
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchb2983d4-8@example.test
+Subject: Welcome to Family Expense Tracker
+
+Welcome, Guest Typing!
+
+Your account is ready. To get started:
+1. Create your family group (or join one with an invite code).
+2. Add your income and set a monthly budget.
+3. Add expenses from the web or your phone.
+
+Open the app: http://localhost:3000
+
+If you didn't create this account, ignore this email.
+
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchb2983d4-8@example.test
+Subject: Invite Admin invited you to Invite Family on Family Expense Tracker
+
+Invite Admin invited you to join "Invite Family" on Family Expense Tracker.
+
+Your verification code: U7QP-9444
+
+1. Create an account or log in with pmtest-mwuadchb2983d4-8@example.test
+2. Choose "Join with an invite code" and enter the code above
+
+Or join with one click:
+http://localhost:3000/join?token=eb44fa812e0531a1d3bd961a03a0c7d6121cb9b108ee3d95&email=pmtest-mwuadchb2983d4-8%40example.test
+
+The code works only with pmtest-mwuadchb2983d4-8@example.test, only once, and expires in 7 days. If you don't know Invite Admin, ignore this email.
+
+  ✔ ignores case, spaces and the dash (582.148ms)
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchb2983d4-9@example.test
+Subject: Welcome to Family Expense Tracker
+
+Welcome, Guest Once!
+
+Your account is ready. To get started:
+1. Create your family group (or join one with an invite code).
+2. Add your income and set a monthly budget.
+3. Add expenses from the web or your phone.
+
+Open the app: http://localhost:3000
+
+If you didn't create this account, ignore this email.
+
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchb2983d4-10@example.test
+Subject: Welcome to Family Expense Tracker
+
+Welcome, Someone Else!
+
+Your account is ready. To get started:
+1. Create your family group (or join one with an invite code).
+2. Add your income and set a monthly budget.
+3. Add expenses from the web or your phone.
+
+Open the app: http://localhost:3000
+
+If you didn't create this account, ignore this email.
+
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchb2983d4-9@example.test
+Subject: Invite Admin invited you to Invite Family on Family Expense Tracker
+
+Invite Admin invited you to join "Invite Family" on Family Expense Tracker.
+
+Your verification code: F72X-9EBQ
+
+1. Create an account or log in with pmtest-mwuadchb2983d4-9@example.test
+2. Choose "Join with an invite code" and enter the code above
+
+Or join with one click:
+http://localhost:3000/join?token=6544052e1dcb722308b52f7e56cf86d524abc65a3a336db5&email=pmtest-mwuadchb2983d4-9%40example.test
+
+The code works only with pmtest-mwuadchb2983d4-9@example.test, only once, and expires in 7 days. If you don't know Invite Admin, ignore this email.
+
+  ✔ works only once (1082.7156ms)
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchb2983d4-11@example.test
+Subject: Welcome to Family Expense Tracker
+
+Welcome, Guest Wrong!
+
+Your account is ready. To get started:
+1. Create your family group (or join one with an invite code).
+2. Add your income and set a monthly budget.
+3. Add expenses from the web or your phone.
+
+Open the app: http://localhost:3000
+
+If you didn't create this account, ignore this email.
+
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchb2983d4-11@example.test
+Subject: Invite Admin invited you to Invite Family on Family Expense Tracker
+
+Invite Admin invited you to join "Invite Family" on Family Expense Tracker.
+
+Your verification code: S3DC-8B8A
+
+1. Create an account or log in with pmtest-mwuadchb2983d4-11@example.test
+2. Choose "Join with an invite code" and enter the code above
+
+Or join with one click:
+http://localhost:3000/join?token=c2f462030b06538fc850ca2691d5bb25e110e07c67390280&email=pmtest-mwuadchb2983d4-11%40example.test
+
+The code works only with pmtest-mwuadchb2983d4-11@example.test, only once, and expires in 7 days. If you don't know Invite Admin, ignore this email.
+
+  ✔ a wrong code is refused with one generic message (541.3387ms)
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchb2983d4-12@example.test
+Subject: Welcome to Family Expense Tracker
+
+Welcome, Guest Right Email!
+
+Your account is ready. To get started:
+1. Create your family group (or join one with an invite code).
+2. Add your income and set a monthly budget.
+3. Add expenses from the web or your phone.
+
+Open the app: http://localhost:3000
+
+If you didn't create this account, ignore this email.
+
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchb2983d4-13@example.test
+Subject: Welcome to Family Expense Tracker
+
+Welcome, Intruder!
+
+Your account is ready. To get started:
+1. Create your family group (or join one with an invite code).
+2. Add your income and set a monthly budget.
+3. Add expenses from the web or your phone.
+
+Open the app: http://localhost:3000
+
+If you didn't create this account, ignore this email.
+
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchb2983d4-12@example.test
+Subject: Invite Admin invited you to Invite Family on Family Expense Tracker
+
+Invite Admin invited you to join "Invite Family" on Family Expense Tracker.
+
+Your verification code: 3ZZJ-UY37
+
+1. Create an account or log in with pmtest-mwuadchb2983d4-12@example.test
+2. Choose "Join with an invite code" and enter the code above
+
+Or join with one click:
+http://localhost:3000/join?token=00908f12df9fc788e1ebd07f65677ebbe67b39f7d39c340f&email=pmtest-mwuadchb2983d4-12%40example.test
+
+The code works only with pmtest-mwuadchb2983d4-12@example.test, only once, and expires in 7 days. If you don't know Invite Admin, ignore this email.
+
+  ✔ the code only works for the invited email address (1131.84ms)
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchb2983d4-14@example.test
+Subject: Welcome to Family Expense Tracker
+
+Welcome, Guest Locked!
+
+Your account is ready. To get started:
+1. Create your family group (or join one with an invite code).
+2. Add your income and set a monthly budget.
+3. Add expenses from the web or your phone.
+
+Open the app: http://localhost:3000
+
+If you didn't create this account, ignore this email.
+
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchb2983d4-14@example.test
+Subject: Invite Admin invited you to Invite Family on Family Expense Tracker
+
+Invite Admin invited you to join "Invite Family" on Family Expense Tracker.
+
+Your verification code: FAVD-WFJB
+
+1. Create an account or log in with pmtest-mwuadchb2983d4-14@example.test
+2. Choose "Join with an invite code" and enter the code above
+
+Or join with one click:
+http://localhost:3000/join?token=50d7e3b5a053cc5dc356dae41c123bd502dfd75c7ff8e4e7&email=pmtest-mwuadchb2983d4-14%40example.test
+
+The code works only with pmtest-mwuadchb2983d4-14@example.test, only once, and expires in 7 days. If you don't know Invite Admin, ignore this email.
+
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchb2983d4-14@example.test
+Subject: Invite Admin invited you to Invite Family on Family Expense Tracker
+
+Invite Admin invited you to join "Invite Family" on Family Expense Tracker.
+
+Your verification code: QMNQ-P3E4
+
+1. Create an account or log in with pmtest-mwuadchb2983d4-14@example.test
+2. Choose "Join with an invite code" and enter the code above
+
+Or join with one click:
+http://localhost:3000/join?token=6fa4aabbd601c52cf8f55ed73f851fb6e6d392eb4cb1e1ed&email=pmtest-mwuadchb2983d4-14%40example.test
+
+The code works only with pmtest-mwuadchb2983d4-14@example.test, only once, and expires in 7 days. If you don't know Invite Admin, ignore this email.
+
+  ✔ locks the invite after 5 wrong codes, even for the right code (688.4158ms)
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchb2983d4-15@example.test
+Subject: Welcome to Family Expense Tracker
+
+Welcome, Guest Expired!
+
+Your account is ready. To get started:
+1. Create your family group (or join one with an invite code).
+2. Add your income and set a monthly budget.
+3. Add expenses from the web or your phone.
+
+Open the app: http://localhost:3000
+
+If you didn't create this account, ignore this email.
+
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchb2983d4-15@example.test
+Subject: Invite Admin invited you to Invite Family on Family Expense Tracker
+
+Invite Admin invited you to join "Invite Family" on Family Expense Tracker.
+
+Your verification code: 6TJ9-ETRT
+
+1. Create an account or log in with pmtest-mwuadchb2983d4-15@example.test
+2. Choose "Join with an invite code" and enter the code above
+
+Or join with one click:
+http://localhost:3000/join?token=ac70acff2ff5d932c4e94aef0206f6efff19ea47a269da0f&email=pmtest-mwuadchb2983d4-15%40example.test
+
+The code works only with pmtest-mwuadchb2983d4-15@example.test, only once, and expires in 7 days. If you don't know Invite Admin, ignore this email.
+
+  ✔ an expired invite cannot be used (537.9245ms)
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchb2983d4-16@example.test
+Subject: Welcome to Family Expense Tracker
+
+Welcome, Guest Revoked!
+
+Your account is ready. To get started:
+1. Create your family group (or join one with an invite code).
+2. Add your income and set a monthly budget.
+3. Add expenses from the web or your phone.
+
+Open the app: http://localhost:3000
+
+If you didn't create this account, ignore this email.
+
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchb2983d4-16@example.test
+Subject: Invite Admin invited you to Invite Family on Family Expense Tracker
+
+Invite Admin invited you to join "Invite Family" on Family Expense Tracker.
+
+Your verification code: FAS5-D6AC
+
+1. Create an account or log in with pmtest-mwuadchb2983d4-16@example.test
+2. Choose "Join with an invite code" and enter the code above
+
+Or join with one click:
+http://localhost:3000/join?token=f80f9e112e4c6f7a531bf9dbc1593c034c6a6718f2125325&email=pmtest-mwuadchb2983d4-16%40example.test
+
+The code works only with pmtest-mwuadchb2983d4-16@example.test, only once, and expires in 7 days. If you don't know Invite Admin, ignore this email.
+
+  ✔ a revoked invite cannot be used (587.9306ms)
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchb2983d4-17@example.test
+Subject: Welcome to Family Expense Tracker
+
+Welcome, Other Admin!
+
+Your account is ready. To get started:
+1. Create your family group (or join one with an invite code).
+2. Add your income and set a monthly budget.
+3. Add expenses from the web or your phone.
+
+Open the app: http://localhost:3000
+
+If you didn't create this account, ignore this email.
+
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchb2983d4-17@example.test
+Subject: Invite Admin invited you to Invite Family on Family Expense Tracker
+
+Invite Admin invited you to join "Invite Family" on Family Expense Tracker.
+
+Your verification code: ZDCL-GQW3
+
+1. Create an account or log in with pmtest-mwuadchb2983d4-17@example.test
+2. Choose "Join with an invite code" and enter the code above
+
+Or join with one click:
+http://localhost:3000/join?token=fffcd4276dc453015d7d2782614f5a4c8191406ea8713b3b&email=pmtest-mwuadchb2983d4-17%40example.test
+
+The code works only with pmtest-mwuadchb2983d4-17@example.test, only once, and expires in 7 days. If you don't know Invite Admin, ignore this email.
+
+  ✔ someone who is already in a family cannot join another (564.3845ms)
+[auth] 401 POST /invites/accept: token missing or invalid
+  ✔ needs a login (7.5146ms)
+✔ joining with the verification code (6333.63ms)
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchb2983d4-18@example.test
+Subject: Welcome to Family Expense Tracker
+
+Welcome, Guest Link!
+
+Your account is ready. To get started:
+1. Create your family group (or join one with an invite code).
+2. Add your income and set a monthly budget.
+3. Add expenses from the web or your phone.
+
+Open the app: http://localhost:3000
+
+If you didn't create this account, ignore this email.
+
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchb2983d4-18@example.test
+Subject: Invite Admin invited you to Invite Family on Family Expense Tracker
+
+Invite Admin invited you to join "Invite Family" on Family Expense Tracker.
+
+Your verification code: PALM-J9XQ
+
+1. Create an account or log in with pmtest-mwuadchb2983d4-18@example.test
+2. Choose "Join with an invite code" and enter the code above
+
+Or join with one click:
+http://localhost:3000/join?token=d1c32335e7721fee360ec22a3e88fb4cad981167c35a0f5c&email=pmtest-mwuadchb2983d4-18%40example.test
+
+The code works only with pmtest-mwuadchb2983d4-18@example.test, only once, and expires in 7 days. If you don't know Invite Admin, ignore this email.
+
+▶ the one-click link still works
+  ✔ joins with the token from the link (581.1314ms)
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchb2983d4-19@example.test
+Subject: Welcome to Family Expense Tracker
+
+Welcome, Guest Link 2!
+
+Your account is ready. To get started:
+1. Create your family group (or join one with an invite code).
+2. Add your income and set a monthly budget.
+3. Add expenses from the web or your phone.
+
+Open the app: http://localhost:3000
+
+If you didn't create this account, ignore this email.
+
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchb2983d4-20@example.test
+Subject: Welcome to Family Expense Tracker
+
+Welcome, Intruder 2!
+
+Your account is ready. To get started:
+1. Create your family group (or join one with an invite code).
+2. Add your income and set a monthly budget.
+3. Add expenses from the web or your phone.
+
+Open the app: http://localhost:3000
+
+If you didn't create this account, ignore this email.
+
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchb2983d4-19@example.test
+Subject: Invite Admin invited you to Invite Family on Family Expense Tracker
+
+Invite Admin invited you to join "Invite Family" on Family Expense Tracker.
+
+Your verification code: 82AN-GJT7
+
+1. Create an account or log in with pmtest-mwuadchb2983d4-19@example.test
+2. Choose "Join with an invite code" and enter the code above
+
+Or join with one click:
+http://localhost:3000/join?token=6dd0e9f299e6439ad58fb2c3922e38c0b19a19de64c6017a&email=pmtest-mwuadchb2983d4-19%40example.test
+
+The code works only with pmtest-mwuadchb2983d4-19@example.test, only once, and expires in 7 days. If you don't know Invite Admin, ignore this email.
+
+  ✔ the link only works for the invited email too (969.9237ms)
+✔ the one-click link still works (1551.2938ms)
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchb2983d4-21@example.test
+Subject: Welcome to Family Expense Tracker
+
+Welcome, Guest Validate!
+
+Your account is ready. To get started:
+1. Create your family group (or join one with an invite code).
+2. Add your income and set a monthly budget.
+3. Add expenses from the web or your phone.
+
+Open the app: http://localhost:3000
+
+If you didn't create this account, ignore this email.
+
+▶ request validation
+  ✔ needs exactly one of code or token (515.3142ms)
+✔ request validation (515.5115ms)
+▶ the invite email
+  ✔ shows the verification code and the join link, and escapes names (9.7726ms)
+✔ the invite email (9.9143ms)
+[mail] provider: log
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchad34175-1@example.test
+Subject: Welcome to Family Expense Tracker
+
+Welcome, Admin A!
+
+Your account is ready. To get started:
+1. Create your family group (or join one with an invite code).
+2. Add your income and set a monthly budget.
+3. Add expenses from the web or your phone.
+
+Open the app: http://localhost:3000
+
+If you didn't create this account, ignore this email.
+
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchad34175-2@example.test
+Subject: Welcome to Family Expense Tracker
+
+Welcome, Member A!
+
+Your account is ready. To get started:
+1. Create your family group (or join one with an invite code).
+2. Add your income and set a monthly budget.
+3. Add expenses from the web or your phone.
+
+Open the app: http://localhost:3000
+
+If you didn't create this account, ignore this email.
+
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchad34175-3@example.test
+Subject: Welcome to Family Expense Tracker
+
+Welcome, Outsider B!
+
+Your account is ready. To get started:
+1. Create your family group (or join one with an invite code).
+2. Add your income and set a monthly budget.
+3. Add expenses from the web or your phone.
+
+Open the app: http://localhost:3000
+
+If you didn't create this account, ignore this email.
+
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchad34175-2@example.test
+Subject: Admin A invited you to Family A on Family Expense Tracker
+
+Admin A invited you to join "Family A" on Family Expense Tracker.
+
+Your verification code: ECKA-JHW9
+
+1. Create an account or log in with pmtest-mwuadchad34175-2@example.test
+2. Choose "Join with an invite code" and enter the code above
+
+Or join with one click:
+http://localhost:3000/join?token=70ffb92ff6f3ca0f929957e3ef0c29c66f2ade68da31a6f3&email=pmtest-mwuadchad34175-2%40example.test
+
+The code works only with pmtest-mwuadchad34175-2@example.test, only once, and expires in 7 days. If you don't know Admin A, ignore this email.
+
+[auth] 401 GET /: token missing or invalid
+[auth] 401 POST /: token missing or invalid
+[auth] 401 PATCH /x: token missing or invalid
+[auth] 401 DELETE /x: token missing or invalid
+[auth] 401 POST /x/default: token missing or invalid
+[auth] 401 POST /x/reveal: token missing or invalid
+▶ authentication
+  ✔ every payment-method endpoint needs a login (63.2241ms)
+[auth] 401 GET /: token missing or invalid
+  ✔ a garbage token is rejected (14.2674ms)
+✔ authentication (2267.8305ms)
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchad34175-4@example.test
+Subject: Welcome to Family Expense Tracker
+
+Welcome, Card Owner!
+
+Your account is ready. To get started:
+1. Create your family group (or join one with an invite code).
+2. Add your income and set a monthly budget.
+3. Add expenses from the web or your phone.
+
+Open the app: http://localhost:3000
+
+If you didn't create this account, ignore this email.
+
+▶ cards: create, read, update, delete
+  ✔ creates a card and returns only a masked number (45.8362ms)
+  ✔ the first card becomes the default automatically (13.1347ms)
+  ✔ lists only what was asked for and never other types (27.7374ms)
+  ✔ rejects invalid cards (121.5268ms)
+  ✔ refuses sensitive card data: full number, CVV, PIN, expiry (80.2324ms)
+  ✔ refuses a card with an account number, and a bank account with card fields (27.9508ms)
+  ✔ rejects an unknown type (UPI is not creatable yet) (31.2173ms)
+  ✔ rejects a duplicate of the same card (16.5475ms)
+  ✔ allows several cards, including the same last 4 digits with a different card type (62.7356ms)
+  ✔ updates nickname, card type and last 4 digits (46.7047ms)
+  ✔ refuses an update that would duplicate another card, and invalid updates (68.1205ms)
+  ✔ deletes a card: 204, then it is gone from the list and a second delete is 404 (69.202ms)
+  ✔ an unknown id is 404 (10.1044ms)
+✔ cards: create, read, update, delete (1166.5208ms)
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchad34175-5@example.test
+Subject: Welcome to Family Expense Tracker
+
+Welcome, Bank Owner!
+
+Your account is ready. To get started:
+1. Create your family group (or join one with an invite code).
+2. Add your income and set a monthly budget.
+3. Add expenses from the web or your phone.
+
+Open the app: http://localhost:3000
+
+If you didn't create this account, ignore this email.
+
+▶ bank accounts: encrypted at rest, masked, revealed only with the password
+  ✔ creates a bank account with only the account number (no bank name, IFSC or branch needed) (33.4276ms)
+  ✔ never returns the full account number in any response (13.7608ms)
+  ✔ stores the account number encrypted, never in plain text (11.5877ms)
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchad34175-6@example.test
+Subject: Welcome to Family Expense Tracker
+
+Welcome, Bank Owner 2!
+
+Your account is ready. To get started:
+1. Create your family group (or join one with an invite code).
+2. Add your income and set a monthly budget.
+3. Add expenses from the web or your phone.
+
+Open the app: http://localhost:3000
+
+If you didn't create this account, ignore this email.
+
+  ✔ uses a fresh IV for every value (same number encrypts differently) (564.4721ms)
+  ✔ requires the account number to be confirmed and to match (26.1036ms)
+  ✔ validates the account number format (9 to 18 digits) (60.8332ms)
+  ✔ accepts spaces and hyphens that people type (32.9781ms)
+  ✔ rejects saving the same account twice (48.586ms)
+  ✔ changing the account number needs it confirmed, and re-encrypts it (72.0164ms)
+[audit] bank account number revealed: method=cmwuadfd2001cd4mhisijhmgq user=cmwuadfbq0016d4mh5wco0xpw
+  ✔ reveal: needs the password, rejects a wrong one, and only then returns the number (1068.853ms)
+  ✔ reveal is refused for a card (27.6184ms)
+  ✔ deleting a bank account wipes the stored number but keeps the row for history (76.8139ms)
+✔ bank accounts: encrypted at rest, masked, revealed only with the password (2565.6547ms)
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchad34175-7@example.test
+Subject: Welcome to Family Expense Tracker
+
+Welcome, Default Owner!
+
+Your account is ready. To get started:
+1. Create your family group (or join one with an invite code).
+2. Add your income and set a monthly budget.
+3. Add expenses from the web or your phone.
+
+Open the app: http://localhost:3000
+
+If you didn't create this account, ignore this email.
+
+▶ default selection
+  ✔ first of each type is the default; later ones are not (73.0979ms)
+  ✔ listing puts the default first (6.7191ms)
+  ✔ setting a default moves it and leaves exactly one per type (61.8828ms)
+  ✔ creating with isDefault: true takes over the default (32.5019ms)
+  ✔ updating with isDefault: true also moves the default (56.9719ms)
+  ✔ you cannot un-default the default (pick another one instead) (31.8517ms)
+  ✔ deleting the default hands the default to another method of that type (93.3072ms)
+  ✔ deleting the only method of a type leaves no default and no error (62.4402ms)
+  ✔ the DATABASE refuses two defaults of the same type for one user (29.5991ms)
+  ✔ concurrent "set default" calls all succeed and still leave exactly one default (127.7269ms)
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchad34175-8@example.test
+Subject: Welcome to Family Expense Tracker
+
+Welcome, Race Owner!
+
+Your account is ready. To get started:
+1. Create your family group (or join one with an invite code).
+2. Add your income and set a monthly budget.
+3. Add expenses from the web or your phone.
+
+Open the app: http://localhost:3000
+
+If you didn't create this account, ignore this email.
+
+  ✔ concurrent creates of the first method of a type leave exactly one default (640.3277ms)
+✔ default selection (1687.383ms)
+▶ authorization and family-member isolation
+  ✔ a member sees only their own methods, never the admin’s (17.2115ms)
+  ✔ the family admin cannot see a member’s methods either (17.4024ms)
+  ✔ someone in another family sees nothing of family A (7.8902ms)
+  ✔ PATCH / DELETE / default / reveal on someone else’s method are all 404 (105.599ms)
+  ✔ revealing needs the owner’s own password, not anyone else’s (476.0229ms)
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchad34175-9@example.test
+Subject: Welcome to Family Expense Tracker
+
+Welcome, No Family!
+
+Your account is ready. To get started:
+1. Create your family group (or join one with an invite code).
+2. Add your income and set a monthly budget.
+3. Add expenses from the web or your phone.
+
+Open the app: http://localhost:3000
+
+If you didn't create this account, ignore this email.
+
+  ✔ a user who is not in a family cannot use the API (580.0386ms)
+  ✔ an expense cannot use a card that belongs to someone else (37.3663ms)
+  ✔ the DATABASE refuses an expense that points at another user’s method (51.4106ms)
+  ✔ the DATABASE refuses malformed methods (card with an account number, bad last 4) (19.8596ms)
+✔ authorization and family-member isolation (1402.9574ms)
+▶ Add Expense integration
+  ✔ Cash and UPI still work exactly as before (59.8977ms)
+  ✔ Cash and UPI cannot carry a saved method (32.9913ms)
+  ✔ a Card expense can use a saved card and shows its label (32.1513ms)
+  ✔ a Bank Transfer expense can use a saved account (masked label only) (26.7581ms)
+  ✔ the saved method must match the payment method type (34.0948ms)
+  ✔ an unknown saved method id is rejected (16.4419ms)
+  ✔ backward compatible: Card and Bank Transfer expenses without a saved method still save (56.1291ms)
+  ✔ old expenses (created before this feature) still load (22.5803ms)
+  ✔ the saved card label is private to the person who made the expense (87.4282ms)
+  ✔ editing an expense: attach, change and clear the saved method (171.9449ms)
+  ✔ the family admin cannot attach their own card to a member’s expense (72.3405ms)
+✔ Add Expense integration (693.5082ms)
+
+[mail - not sent, no mail provider configured]
+To: pmtest-mwuadchad34175-10@example.test
+Subject: Welcome to Family Expense Tracker
+
+Welcome, History Owner!
+
+Your account is ready. To get started:
+1. Create your family group (or join one with an invite code).
+2. Add your income and set a monthly budget.
+3. Add expenses from the web or your phone.
+
+Open the app: http://localhost:3000
+
+If you didn't create this account, ignore this email.
+
+▶ historical transactions survive deleting a payment method
+  ✔ the expense still exists, with the same amount and payment method (11.5371ms)
+  ✔ it still shows which card was used, marked as removed (26.991ms)
+  ✔ it is still in the expense list and in the totals (18.1286ms)
+  ✔ the deleted card is gone from the list and the database row is kept (10.6187ms)
+  ✔ a deleted method cannot be picked for a new expense (10.9343ms)
+  ✔ editing the old expense (for example its note) keeps the link (25.1558ms)
+  ✔ the same last 4 digits can be saved again after deleting, without confusion (43.0181ms)
+  ✔ the dashboard summary still counts the expense (56.7361ms)
+✔ historical transactions survive deleting a payment method (813.4365ms)
+ℹ tests 90
+ℹ suites 13
+ℹ pass 90
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 19883.969
