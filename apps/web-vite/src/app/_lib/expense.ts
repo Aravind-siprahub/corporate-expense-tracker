@@ -46,6 +46,8 @@ export interface ExpenseRow {
   amountMinor: number;
   currency: string;
   paymentMethod: string;
+  glAccountId: string | null;
+  glAccount: { id: string; code: string; name: string; active: boolean } | null;
   businessPurpose: string;
   projectRef: string | null;
   supplierGstin: string | null;

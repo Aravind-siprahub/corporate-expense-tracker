@@ -11,6 +11,7 @@ import { auth } from './routes/auth';
 import { organization } from './routes/corp/organization';
 import { employees } from './routes/corp/employees';
 import { expenses } from './routes/corp/expenses';
+import { accounts } from './routes/corp/accounts';
 
 // Exported so the automated tests can start the app on a random port.
 export const app = express();
@@ -74,13 +75,17 @@ app.get('/', (_req, res) => {
   res.json({ ok: true, service: 'corporate-expense-tracker-api', commit: process.env.RENDER_GIT_COMMIT?.slice(0, 7) ?? null });
 });
 
-app.use(auth, organization, employees, expenses);
+app.use(auth, organization, employees, expenses, accounts);
 
 app.use((_req, _res, next) => next(new HttpError(404, 'Not found')));
 
 const onError: ErrorRequestHandler = (err, _req, res, _next) => {
   if (err instanceof HttpError) {
     res.status(err.status).json({ message: err.message, ...(err.code ? { code: err.code } : {}) });
+    return;
+  }
+  if ((err as { type?: string }).type === 'entity.too.large') {
+    res.status(413).json({ message: 'That request is too large' });
     return;
   }
   console.error(err);

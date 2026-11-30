@@ -105,6 +105,12 @@ export default function ExpenseDetailPage() {
               <span className="text-lg font-bold">{inr(e.amountMinor)}</span>
             </Row>
             <Row label="Paid by">{PAYMENT_LABEL[e.paymentMethod] ?? e.paymentMethod}</Row>
+            {e.glAccount && (
+              <Row label="Account">
+                <span className="mr-1 font-mono text-xs text-slate-500">{e.glAccount.code}</span>
+                {e.glAccount.name}
+              </Row>
+            )}
             <Row label="Purpose">{e.businessPurpose}</Row>
             {e.projectRef && <Row label="Project">{e.projectRef}</Row>}
             {e.supplierGstin && <Row label="Supplier GSTIN"><span className="font-mono">{e.supplierGstin}</span></Row>}

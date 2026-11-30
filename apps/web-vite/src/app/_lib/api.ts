@@ -51,6 +51,8 @@ export class ApiError extends Error {
   constructor(
     public status: number,
     message: string,
+    /** The full error body from the server, for screens that show extra detail (such as import problems). */
+    public data?: { problems?: { line: number; message: string }[] } | null,
   ) {
     super(message);
   }
@@ -147,6 +149,6 @@ export async function api<T = unknown>(
     setToken(null);
     if (typeof window !== 'undefined') window.location.href = '/login?expired=1';
   }
-  if (!res.ok) throw new ApiError(res.status, data?.message ?? 'Request failed');
+  if (!res.ok) throw new ApiError(res.status, data?.message ?? 'Request failed', data);
   return data as T;
 }

@@ -3,7 +3,8 @@ import { PrismaClient } from '@prisma/client';
 export * from '@prisma/client';
 
 const prismaClientSingleton = () => {
-  return new PrismaClient();
+  // The database is hosted, so each round trip costs real time; give interactive transactions room.
+  return new PrismaClient({ transactionOptions: { maxWait: 10_000, timeout: 20_000 } });
 };
 
 declare global {

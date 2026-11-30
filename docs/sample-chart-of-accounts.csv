@@ -1,0 +1,10 @@
+code,name,description,parentCode
+SAMPLE-6000,Travel (SAMPLE),SAMPLE ONLY - replace with the company's real chart. All travel costs.,
+SAMPLE-6010,Local conveyance (SAMPLE),"Taxi, auto, metro, bus and ride-hailing for local work trips",SAMPLE-6000
+SAMPLE-6020,Air and rail fares (SAMPLE),Flights and train tickets for business travel,SAMPLE-6000
+SAMPLE-6030,Hotels and lodging (SAMPLE),Hotel stays during business travel,SAMPLE-6000
+SAMPLE-6100,Meals and entertainment (SAMPLE),"Client meals, team lunches and refreshments",
+SAMPLE-6200,Office supplies (SAMPLE),"Stationery, printing and small office items",
+SAMPLE-6300,Communication (SAMPLE),"Mobile, internet and courier charges",
+SAMPLE-6400,Fuel (SAMPLE),Petrol or diesel for business use,
+SAMPLE-6900,Miscellaneous (SAMPLE),Business expenses that fit nowhere else,

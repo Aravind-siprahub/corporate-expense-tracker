@@ -1,4 +1,6 @@
 import { useState, type FormEvent } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { api } from '../_lib/api';
 import { formatAmountInput, toPaise, toRupeesText, today } from '../_lib/format';
 import { PAYMENT_LABEL, toMinorOptional, type ExpenseRow } from '../_lib/expense';
 import { Label, Notice, btn, btnGhost, input } from './ui';
@@ -8,6 +10,7 @@ export interface ExpenseValues {
   expenseDate: string;
   amountMinor: number;
   paymentMethod: string;
+  glAccountId: string | null;
   businessPurpose: string;
   projectRef: string | null;
   supplierGstin: string | null;
@@ -43,6 +46,11 @@ export function ExpenseForm({
   const [date, setDate] = useState(initial?.expenseDate ?? today());
   const [amount, setAmount] = useState(initial ? toRupeesText(initial.amountMinor) : '');
   const [method, setMethod] = useState(initial?.paymentMethod ?? 'UPI');
+  const [accountId, setAccountId] = useState(initial?.glAccountId ?? '');
+  const accounts = useQuery({
+    queryKey: ['accounts', 'active'],
+    queryFn: () => api<{ id: string; code: string; name: string }[]>('GET', '/corp/accounts?active=true'),
+  });
   const [purpose, setPurpose] = useState(initial?.businessPurpose ?? '');
   const [project, setProject] = useState(initial?.projectRef ?? '');
   const [gstin, setGstin] = useState(initial?.supplierGstin ?? '');
@@ -71,6 +79,7 @@ export function ExpenseForm({
       expenseDate: date,
       amountMinor: paise,
       paymentMethod: method,
+      glAccountId: accountId || null,
       businessPurpose: purpose.trim(),
       projectRef: blankToNull(project),
       supplierGstin: blankToNull(gstin)?.toUpperCase() ?? null,
@@ -128,6 +137,24 @@ export function ExpenseForm({
             ))}
           </select>
         </div>
+        {((accounts.data?.length ?? 0) > 0 || initial?.glAccountId) && (
+          <div className="sm:col-span-2">
+            <Label>Account (optional)</Label>
+            <select className={input} value={accountId} onChange={(e) => setAccountId(e.target.value)}>
+              <option value="">Not chosen</option>
+              {initial?.glAccount && !accounts.data?.some((a) => a.id === initial.glAccount!.id) && (
+                <option value={initial.glAccount.id}>
+                  {initial.glAccount.code} {initial.glAccount.name} (inactive)
+                </option>
+              )}
+              {(accounts.data ?? []).map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.code} {a.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
         <div>
           <Label>Project or client (optional)</Label>
           <input className={input} value={project} onChange={(e) => setProject(e.target.value)} maxLength={80} />

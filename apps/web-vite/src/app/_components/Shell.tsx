@@ -1,7 +1,7 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { House, LayoutDashboard, Loader2, LogOut, Receipt, Settings, Users, type LucideIcon } from 'lucide-react';
+import { BookOpen, House, LayoutDashboard, Loader2, LogOut, Receipt, Settings, Users, type LucideIcon } from 'lucide-react';
 import { api, getToken, setToken } from '../_lib/api';
 import { ROLE_LABEL, type Me, type Role } from '../_lib/types';
 import { Avatar, Loading, Notice, Panel, btn, btnGhost, input, type Tone } from './ui';
@@ -13,6 +13,7 @@ export * from './ui';
 const nav: { href: string; label: string; icon: LucideIcon; tone: Tone; roles?: Role[] }[] = [
   { href: '/dashboard', label: 'Home', icon: LayoutDashboard, tone: 'blue' },
   { href: '/expenses', label: 'Expenses', icon: Receipt, tone: 'purple' },
+  { href: '/accounts', label: 'Accounts', icon: BookOpen, tone: 'amber', roles: ['FINANCE_ADMIN'] },
   { href: '/employees', label: 'People', icon: Users, tone: 'purple', roles: ['MANAGER', 'FINANCE_ADMIN'] },
   { href: '/settings', label: 'Settings', icon: Settings, tone: 'slate' },
 ];

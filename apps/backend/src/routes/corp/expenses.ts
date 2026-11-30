@@ -14,8 +14,11 @@ import { canEdit, canTransition, keyFieldsChanged, statusAfterEdit, type Expense
 
 export const expenses = Router();
 
-type Row = Prisma.ExpenseGetPayload<{ include: { submitter: { include: { user: { select: { name: true; email: true } } } } } }>;
-const include = { submitter: { include: { user: { select: { name: true, email: true } } } } } as const;
+const include = {
+  submitter: { include: { user: { select: { name: true, email: true } } } },
+  glAccount: { select: { id: true, code: true, name: true, active: true } },
+} as const;
+type Row = Prisma.ExpenseGetPayload<{ include: typeof include }>;
 
 const dayString = (d: Date) => d.toISOString().slice(0, 10);
 const toDate = (s: string) => new Date(`${s}T00:00:00.000Z`);
@@ -25,6 +28,13 @@ function todayIn(timezone: string): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(
     new Date(),
   );
+}
+
+/** An expense can only be coded to an active account of the caller's own organisation. */
+async function assertAccountUsable(organizationId: string, glAccountId: string) {
+  const a = await prisma.glAccount.findFirst({ where: { id: glAccountId, organizationId }, select: { active: true } });
+  if (!a) throw new HttpError(400, 'That account was not found');
+  if (!a.active) throw new HttpError(400, 'That account is no longer active');
 }
 
 async function assertNotFuture(organizationId: string, expenseDate: string) {
@@ -40,6 +50,8 @@ const view = (e: Row) => ({
   amountMinor: e.amountMinor,
   currency: e.currency,
   paymentMethod: e.paymentMethod,
+  glAccountId: e.glAccountId,
+  glAccount: e.glAccount,
   businessPurpose: e.businessPurpose,
   projectRef: e.projectRef,
   supplierGstin: e.supplierGstin,
@@ -137,6 +149,7 @@ expenses.post(
     >(CreateExpenseInputSchema, req.body);
     const orgId = req.ctx.orgId!;
     await assertNotFuture(orgId, body.expenseDate);
+    if (body.glAccountId) await assertAccountUsable(orgId, body.glAccountId);
     const status: ExpenseStatus = submit ? 'PENDING_APPROVAL' : 'DRAFT';
 
     const created = await prisma.$transaction(async (tx) => {
@@ -224,6 +237,9 @@ expenses.patch(
     const problem = taxProblem(merged);
     if (problem) throw new HttpError(400, problem);
     if (typeof body.expenseDate === 'string') await assertNotFuture(orgId, body.expenseDate);
+    if (typeof body.glAccountId === 'string' && body.glAccountId !== current.glAccountId) {
+      await assertAccountUsable(orgId, body.glAccountId);
+    }
 
     const before = view(current) as Record<string, unknown>;
     const changed = Object.keys(body).filter((k) => JSON.stringify(body[k] ?? null) !== JSON.stringify(before[k] ?? null));

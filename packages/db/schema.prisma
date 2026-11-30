@@ -1,7 +1,7 @@
 // Corporate Expense Tracker schema (see Corporate_Expense_Tracker_PRD.md).
 // Money is stored as integer minor units (paise) so totals never drift.
 // Phase 3+4: users, organisations, members with roles and a manager hierarchy, invites, audit log.
-// Phase 5: expenses.
+// Phase 5: expenses. Phase 6: chart of accounts.
 
 generator client {
   provider = "prisma-client-js"
@@ -87,6 +87,7 @@ model Organization {
   members         OrgMember[]
   invites         EmployeeInvite[]
   expenses        Expense[]
+  accounts        GlAccount[]
 }
 
 // A user's place in one organisation: role, and who their manager is.
@@ -161,7 +162,7 @@ model Expense {
   expenseDate      DateTime       @db.Date
   amountMinor      Int
   currency         String         @default("INR") @db.VarChar(3)
-  // Chart of Accounts link arrives with the accounts table; null until then.
+  // The company's Chart of Accounts entry this expense is coded to (null until chosen).
   glAccountId      String?
   paymentMethod    PaymentMethod
   businessPurpose  String
@@ -180,8 +181,31 @@ model Expense {
   updatedAt        DateTime       @updatedAt
   organization     Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   submitter        OrgMember      @relation(fields: [submitterId], references: [id], onDelete: NoAction)
+  glAccount        GlAccount?     @relation(fields: [glAccountId], references: [id], onDelete: NoAction)
 
   @@unique([organizationId, sourceChannel, sourceMessageId])
   @@index([organizationId, status])
   @@index([organizationId, submitterId, expenseDate])
+  @@index([glAccountId])
+}
+
+// The company's Chart of Accounts. The description is what the AI reads later to pick an account, so it should
+// say what belongs here. Accounts that were used are deactivated, never deleted.
+model GlAccount {
+  id             String       @id @default(cuid())
+  organizationId String
+  code           String
+  name           String
+  description    String?
+  parentId       String?
+  active         Boolean      @default(true)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  parent         GlAccount?   @relation("AccountTree", fields: [parentId], references: [id], onDelete: SetNull)
+  children       GlAccount[]  @relation("AccountTree")
+  expenses       Expense[]
+
+  @@unique([organizationId, code])
+  @@index([organizationId, active])
 }

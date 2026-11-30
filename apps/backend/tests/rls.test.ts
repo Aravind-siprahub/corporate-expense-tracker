@@ -32,7 +32,7 @@ describe('row level security', () => {
       if (!rolesExist) return ctx.skip('Supabase roles not present');
       const user = await t.register('RlsProbe');
       await t.createOrg(user, 'RLS Probe Org');
-      const tables = ['Expense', 'User', 'OrgMember', 'Organization', 'EmployeeInvite', 'AuditLog', 'PasswordReset', '_prisma_migrations'];
+      const tables = ['GlAccount', 'Expense', 'User', 'OrgMember', 'Organization', 'EmployeeInvite', 'AuditLog', 'PasswordReset', '_prisma_migrations'];
       for (const tbl of tables) {
         const n = await t.prisma.$transaction(async (tx: any) => {
           await tx.$executeRawUnsafe(`SET LOCAL ROLE ${role}`);

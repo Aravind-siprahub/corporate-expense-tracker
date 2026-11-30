@@ -136,6 +136,7 @@ const expenseFields = {
   expenseDate: day,
   amountMinor: paise,
   paymentMethod: CorpPaymentMethodSchema,
+  glAccountId: z.string().min(1).max(64).nullable().optional(),
   businessPurpose: z.string().trim().min(3, 'Enter the business purpose').max(300),
   projectRef: z.string().trim().min(1).max(80).nullable().optional(),
   supplierGstin: GstinSchema.nullable().optional(),
@@ -187,6 +188,28 @@ export const ExpenseListQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(25),
 });
+
+// ── Chart of Accounts ──
+export const AccountCodeSchema = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .regex(/^[A-Z0-9][A-Z0-9._-]{0,19}$/, 'Code: 1 to 20 letters, digits, dot, dash or underscore');
+const accountFields = {
+  code: AccountCodeSchema,
+  name: z.string().trim().min(2, 'Enter a name').max(120),
+  description: z.string().trim().min(1).max(300).nullable().optional(),
+  parentId: z.string().min(1).max(64).nullable().optional(),
+};
+export const CreateAccountSchema = z.object(accountFields).strict();
+export const UpdateAccountSchema = z
+  .object({ ...accountFields, active: z.boolean().optional() })
+  .partial()
+  .strict()
+  .refine((v) => Object.keys(v).length > 0, { message: 'Nothing to change' });
+// The JSON body limit is 100 KB, so the CSV text stays well below it.
+export const ImportAccountsSchema = z.object({ csv: z.string().min(1).max(80_000) }).strict();
+export const ACCOUNT_IMPORT_MAX_ROWS = 500;
 
 // Join an organisation with EITHER the verification code (typed by the person) OR the long token from the email link.
 export const AcceptInviteSchema = z
