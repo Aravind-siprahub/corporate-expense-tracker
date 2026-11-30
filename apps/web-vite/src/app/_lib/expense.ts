@@ -1,0 +1,96 @@
+import type { Tone } from '../_components/ui';
+
+export type ExpenseStatus =
+  | 'DRAFT'
+  | 'NEEDS_CONFIRMATION'
+  | 'PENDING_APPROVAL'
+  | 'NEEDS_CLARIFICATION'
+  | 'APPROVED'
+  | 'REJECTED'
+  | 'WITHDRAWN';
+
+export const STATUS_LABEL: Record<ExpenseStatus, string> = {
+  DRAFT: 'Draft',
+  NEEDS_CONFIRMATION: 'Needs your confirmation',
+  PENDING_APPROVAL: 'Pending approval',
+  NEEDS_CLARIFICATION: 'Needs clarification',
+  APPROVED: 'Approved',
+  REJECTED: 'Rejected',
+  WITHDRAWN: 'Withdrawn',
+};
+
+export const STATUS_TONE: Record<ExpenseStatus, Tone> = {
+  DRAFT: 'slate',
+  NEEDS_CONFIRMATION: 'amber',
+  PENDING_APPROVAL: 'blue',
+  NEEDS_CLARIFICATION: 'amber',
+  APPROVED: 'green',
+  REJECTED: 'red',
+  WITHDRAWN: 'slate',
+};
+
+export const PAYMENT_LABEL: Record<string, string> = {
+  CASH: 'Cash',
+  UPI: 'UPI',
+  CARD: 'Card',
+  BANK_TRANSFER: 'Bank transfer',
+  COMPANY_CARD: 'Company card',
+  OTHER: 'Other',
+};
+
+export interface ExpenseRow {
+  id: string;
+  status: ExpenseStatus;
+  merchant: string;
+  expenseDate: string;
+  amountMinor: number;
+  currency: string;
+  paymentMethod: string;
+  businessPurpose: string;
+  projectRef: string | null;
+  supplierGstin: string | null;
+  invoiceNumber: string | null;
+  taxCgstMinor: number | null;
+  taxSgstMinor: number | null;
+  taxIgstMinor: number | null;
+  taxTotalMinor: number | null;
+  sourceChannel: string;
+  submittedAt: string | null;
+  createdAt: string;
+  submitter: { id: string; name: string; email: string };
+}
+
+export interface ExpenseDetail extends ExpenseRow {
+  timeline: { at: string; action: string; actor: string; before: unknown; after: unknown }[];
+}
+
+export const EDITABLE: ExpenseStatus[] = ['DRAFT', 'NEEDS_CONFIRMATION', 'PENDING_APPROVAL', 'NEEDS_CLARIFICATION'];
+
+export const ACTION_LABEL: Record<string, string> = {
+  'expense.created': 'Created',
+  'expense.updated': 'Edited',
+  'expense.submitted': 'Submitted for approval',
+  'expense.withdrawn': 'Withdrawn',
+  'expense.deleted': 'Deleted',
+};
+
+const BADGE: Record<Tone, string> = {
+  blue: 'bg-blue-50 text-blue-700 ring-blue-200',
+  green: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
+  red: 'bg-rose-50 text-rose-700 ring-rose-200',
+  amber: 'bg-amber-50 text-amber-700 ring-amber-200',
+  purple: 'bg-violet-50 text-violet-700 ring-violet-200',
+  teal: 'bg-teal-50 text-teal-700 ring-teal-200',
+  slate: 'bg-slate-100 text-slate-600 ring-slate-200',
+};
+export const badgeClass = (s: ExpenseStatus) =>
+  `inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset ${BADGE[STATUS_TONE[s]]}`;
+
+/** Optional tax field: "" gives null, "180.50" gives 18050 paise, an invalid entry gives undefined. */
+export function toMinorOptional(text: string): number | null | undefined {
+  const t = text.replace(/,/g, '').trim();
+  if (!t) return null;
+  const n = Number(t);
+  if (!Number.isFinite(n) || n < 0) return undefined;
+  return Math.round(n * 100);
+}

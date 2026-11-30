@@ -10,6 +10,7 @@ import { HttpError } from './lib';
 import { auth } from './routes/auth';
 import { organization } from './routes/corp/organization';
 import { employees } from './routes/corp/employees';
+import { expenses } from './routes/corp/expenses';
 
 // Exported so the automated tests can start the app on a random port.
 export const app = express();
@@ -73,7 +74,7 @@ app.get('/', (_req, res) => {
   res.json({ ok: true, service: 'corporate-expense-tracker-api', commit: process.env.RENDER_GIT_COMMIT?.slice(0, 7) ?? null });
 });
 
-app.use(auth, organization, employees);
+app.use(auth, organization, employees, expenses);
 
 app.use((_req, _res, next) => next(new HttpError(404, 'Not found')));
 

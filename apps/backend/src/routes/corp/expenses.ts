@@ -1,0 +1,334 @@
+import { Router, type Request } from 'express';
+import prisma from '@repo/db';
+import type { Prisma } from '@repo/db';
+import {
+  CreateExpenseInputSchema,
+  ExpenseListQuerySchema,
+  UpdateExpenseInputSchema,
+  taxProblem,
+} from '@repo/validators';
+import { HttpError, parse, requireOrg, wrap } from '../../lib';
+import { audit, clientIp } from '../../audit';
+import { visibleMemberIds } from '../../rbac';
+import { canEdit, canTransition, keyFieldsChanged, statusAfterEdit, type ExpenseStatus } from '../../expenseState';
+
+export const expenses = Router();
+
+type Row = Prisma.ExpenseGetPayload<{ include: { submitter: { include: { user: { select: { name: true; email: true } } } } } }>;
+const include = { submitter: { include: { user: { select: { name: true, email: true } } } } } as const;
+
+const dayString = (d: Date) => d.toISOString().slice(0, 10);
+const toDate = (s: string) => new Date(`${s}T00:00:00.000Z`);
+
+/** Today's date (YYYY-MM-DD) in the organisation's timezone, so "not in the future" is right around midnight IST. */
+function todayIn(timezone: string): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(
+    new Date(),
+  );
+}
+
+async function assertNotFuture(organizationId: string, expenseDate: string) {
+  const org = await prisma.organization.findUniqueOrThrow({ where: { id: organizationId }, select: { timezone: true } });
+  if (expenseDate > todayIn(org.timezone)) throw new HttpError(400, 'The expense date cannot be in the future');
+}
+
+const view = (e: Row) => ({
+  id: e.id,
+  status: e.status,
+  merchant: e.merchant,
+  expenseDate: dayString(e.expenseDate),
+  amountMinor: e.amountMinor,
+  currency: e.currency,
+  paymentMethod: e.paymentMethod,
+  businessPurpose: e.businessPurpose,
+  projectRef: e.projectRef,
+  supplierGstin: e.supplierGstin,
+  invoiceNumber: e.invoiceNumber,
+  taxCgstMinor: e.taxCgstMinor,
+  taxSgstMinor: e.taxSgstMinor,
+  taxIgstMinor: e.taxIgstMinor,
+  taxTotalMinor: e.taxTotalMinor,
+  sourceChannel: e.sourceChannel,
+  submittedAt: e.submittedAt,
+  createdAt: e.createdAt,
+  updatedAt: e.updatedAt,
+  submitter: { id: e.submitterId, name: e.submitter.user.name, email: e.submitter.user.email },
+});
+
+const snapshot = (e: Row) => ({
+  merchant: e.merchant,
+  expenseDate: dayString(e.expenseDate),
+  amountMinor: e.amountMinor,
+  status: e.status,
+});
+
+/** Loads an expense the caller may see in their organisation, or throws 404 (the same answer for "not yours" and "does not exist"). */
+async function loadVisible(req: Request, id: string): Promise<Row> {
+  const ids = await visibleMemberIds(req.ctx);
+  const e = await prisma.expense.findFirst({
+    where: { id, organizationId: req.ctx.orgId, ...(ids ? { submitterId: { in: ids } } : {}) },
+    include,
+  });
+  if (!e) throw new HttpError(404, 'Expense not found');
+  return e;
+}
+
+function assertOwner(req: Request, e: Row) {
+  if (e.submitterId !== req.ctx.memberId) {
+    throw new HttpError(403, 'Only the person who submitted this expense can change it');
+  }
+}
+
+// ── List ────────────────────────────────────────────────────────────────────
+// Employees see their own; managers their own and their direct reports'; finance admins everyone's.
+// scope=mine narrows managers and finance admins to their own expenses.
+expenses.get(
+  '/corp/expenses',
+  requireOrg,
+  wrap(async (req, res) => {
+    const q = parse<{
+      status?: ExpenseStatus;
+      from?: string;
+      to?: string;
+      q?: string;
+      scope: 'mine' | 'all';
+      page: number;
+      limit: number;
+    }>(ExpenseListQuerySchema, req.query);
+    const ids = await visibleMemberIds(req.ctx);
+    const where: Prisma.ExpenseWhereInput = {
+      organizationId: req.ctx.orgId,
+      ...(q.scope === 'mine' ? { submitterId: req.ctx.memberId } : ids ? { submitterId: { in: ids } } : {}),
+      ...(q.status ? { status: q.status } : {}),
+      ...(q.from || q.to
+        ? { expenseDate: { ...(q.from ? { gte: toDate(q.from) } : {}), ...(q.to ? { lte: toDate(q.to) } : {}) } }
+        : {}),
+      ...(q.q
+        ? {
+            OR: [
+              { merchant: { contains: q.q, mode: 'insensitive' } },
+              { businessPurpose: { contains: q.q, mode: 'insensitive' } },
+              { invoiceNumber: { contains: q.q, mode: 'insensitive' } },
+            ],
+          }
+        : {}),
+    };
+    const [total, rows] = await Promise.all([
+      prisma.expense.count({ where }),
+      prisma.expense.findMany({
+        where,
+        include,
+        orderBy: [{ expenseDate: 'desc' }, { createdAt: 'desc' }],
+        skip: (q.page - 1) * q.limit,
+        take: q.limit,
+      }),
+    ]);
+    res.json({ items: rows.map(view), page: q.page, limit: q.limit, total });
+  }),
+);
+
+// ── Create (draft, or submit straight away) ─────────────────────────────────
+expenses.post(
+  '/corp/expenses',
+  requireOrg,
+  wrap(async (req, res) => {
+    const { submit, ...body } = parse<
+      ReturnType<typeof CreateExpenseInputSchema.parse> & { submit?: boolean }
+    >(CreateExpenseInputSchema, req.body);
+    const orgId = req.ctx.orgId!;
+    await assertNotFuture(orgId, body.expenseDate);
+    const status: ExpenseStatus = submit ? 'PENDING_APPROVAL' : 'DRAFT';
+
+    const created = await prisma.$transaction(async (tx) => {
+      const e = await tx.expense.create({
+        data: {
+          ...body,
+          expenseDate: toDate(body.expenseDate),
+          organizationId: orgId,
+          submitterId: req.ctx.memberId!,
+          sourceChannel: 'APP',
+          status,
+          submittedAt: submit ? new Date() : null,
+        },
+        include,
+      });
+      await audit(tx, {
+        orgId,
+        actorId: req.ctx.memberId,
+        action: 'expense.created',
+        entityType: 'Expense',
+        entityId: e.id,
+        after: snapshot(e),
+        ip: clientIp(req),
+      });
+      if (submit) {
+        await audit(tx, {
+          orgId,
+          actorId: req.ctx.memberId,
+          action: 'expense.submitted',
+          entityType: 'Expense',
+          entityId: e.id,
+          before: { status: 'DRAFT' },
+          after: { status },
+          ip: clientIp(req),
+        });
+      }
+      return e;
+    });
+    res.status(201).json(view(created));
+  }),
+);
+
+// ── Details with timeline ───────────────────────────────────────────────────
+expenses.get(
+  '/corp/expenses/:id',
+  requireOrg,
+  wrap(async (req, res) => {
+    const e = await loadVisible(req, req.params.id);
+    const events = await prisma.auditLog.findMany({
+      where: { organizationId: req.ctx.orgId, entityType: 'Expense', entityId: e.id },
+      orderBy: { createdAt: 'asc' },
+    });
+    const actorIds = [...new Set(events.map((x) => x.actorId).filter((x): x is string => !!x))];
+    const actors = await prisma.orgMember.findMany({
+      where: { id: { in: actorIds }, organizationId: req.ctx.orgId },
+      include: { user: { select: { name: true } } },
+    });
+    const nameOf = new Map(actors.map((a) => [a.id, a.user.name]));
+    res.json({
+      ...view(e),
+      timeline: events.map((x) => ({
+        at: x.createdAt,
+        action: x.action,
+        actor: x.actorId ? (nameOf.get(x.actorId) ?? 'Unknown') : 'System',
+        before: x.before,
+        after: x.after,
+      })),
+    });
+  }),
+);
+
+// ── Edit (owner only) ───────────────────────────────────────────────────────
+expenses.patch(
+  '/corp/expenses/:id',
+  requireOrg,
+  wrap(async (req, res) => {
+    const body = parse<Record<string, unknown>>(UpdateExpenseInputSchema, req.body);
+    const orgId = req.ctx.orgId!;
+    const current = await loadVisible(req, req.params.id);
+    assertOwner(req, current);
+    if (!canEdit(current.status)) throw new HttpError(409, 'This expense can no longer be edited');
+
+    // Cross-field rules are checked on the result of the edit, not on the patch alone.
+    const merged = { ...view(current), ...body } as ReturnType<typeof view> & Record<string, unknown>;
+    const problem = taxProblem(merged);
+    if (problem) throw new HttpError(400, problem);
+    if (typeof body.expenseDate === 'string') await assertNotFuture(orgId, body.expenseDate);
+
+    const before = view(current) as Record<string, unknown>;
+    const changed = Object.keys(body).filter((k) => JSON.stringify(body[k] ?? null) !== JSON.stringify(before[k] ?? null));
+    if (changed.length === 0) return res.json(view(current));
+
+    const nextStatus = statusAfterEdit(current.status);
+    const approvalReset =
+      (current.status === 'PENDING_APPROVAL' && keyFieldsChanged(changed)) || current.status === 'NEEDS_CLARIFICATION';
+
+    const updated = await prisma.$transaction(async (tx) => {
+      // The status guard makes a concurrent withdraw or decision win over this edit.
+      const r = await tx.expense.updateMany({
+        where: { id: current.id, organizationId: orgId, status: current.status },
+        data: {
+          ...Object.fromEntries(changed.map((k) => [k, k === 'expenseDate' ? toDate(body[k] as string) : body[k]])),
+          status: nextStatus,
+          ...(nextStatus === 'PENDING_APPROVAL' && current.status !== 'PENDING_APPROVAL' ? { submittedAt: new Date() } : {}),
+        },
+      });
+      if (!r.count) throw new HttpError(409, 'This expense changed while you were editing. Reload and try again.');
+      const e = await tx.expense.findUniqueOrThrow({ where: { id: current.id }, include });
+      await audit(tx, {
+        orgId,
+        actorId: req.ctx.memberId,
+        action: 'expense.updated',
+        entityType: 'Expense',
+        entityId: current.id,
+        before: { ...Object.fromEntries(changed.map((k) => [k, before[k]])), status: current.status },
+        after: { ...Object.fromEntries(changed.map((k) => [k, body[k] ?? null])), status: e.status, approvalReset },
+        ip: clientIp(req),
+      });
+      return e;
+    });
+    res.json(view(updated));
+  }),
+);
+
+// ── Status changes (owner only) ─────────────────────────────────────────────
+async function transition(req: Request, id: string, to: ExpenseStatus, action: string) {
+  const orgId = req.ctx.orgId!;
+  const current = await loadVisible(req, id);
+  assertOwner(req, current);
+  if (!canTransition(current.status, to)) {
+    throw new HttpError(409, `An expense that is ${current.status.toLowerCase().replace(/_/g, ' ')} cannot be ${to === 'WITHDRAWN' ? 'withdrawn' : 'submitted'}`);
+  }
+  return prisma.$transaction(async (tx) => {
+    const r = await tx.expense.updateMany({
+      where: { id, organizationId: orgId, status: current.status },
+      data: { status: to, ...(to === 'PENDING_APPROVAL' ? { submittedAt: new Date() } : {}) },
+    });
+    if (!r.count) throw new HttpError(409, 'This expense changed. Reload and try again.');
+    await audit(tx, {
+      orgId,
+      actorId: req.ctx.memberId,
+      action,
+      entityType: 'Expense',
+      entityId: id,
+      before: { status: current.status },
+      after: { status: to },
+      ip: clientIp(req),
+    });
+    return tx.expense.findUniqueOrThrow({ where: { id }, include });
+  });
+}
+
+// Submitting always means "waiting for approval" for now: approval rules and thresholds come in later phases,
+// and nothing is auto-approved.
+expenses.post(
+  '/corp/expenses/:id/submit',
+  requireOrg,
+  wrap(async (req, res) => {
+    res.json(view(await transition(req, req.params.id, 'PENDING_APPROVAL', 'expense.submitted')));
+  }),
+);
+
+expenses.post(
+  '/corp/expenses/:id/withdraw',
+  requireOrg,
+  wrap(async (req, res) => {
+    res.json(view(await transition(req, req.params.id, 'WITHDRAWN', 'expense.withdrawn')));
+  }),
+);
+
+// Only an unsubmitted draft can be deleted; anything submitted is withdrawn instead, so the history stays.
+expenses.delete(
+  '/corp/expenses/:id',
+  requireOrg,
+  wrap(async (req, res) => {
+    const orgId = req.ctx.orgId!;
+    const current = await loadVisible(req, req.params.id);
+    assertOwner(req, current);
+    if (current.status !== 'DRAFT') throw new HttpError(409, 'Only a draft can be deleted. Withdraw submitted expenses instead.');
+    await prisma.$transaction(async (tx) => {
+      const r = await tx.expense.deleteMany({ where: { id: current.id, organizationId: orgId, status: 'DRAFT' } });
+      if (!r.count) throw new HttpError(409, 'This expense changed. Reload and try again.');
+      await audit(tx, {
+        orgId,
+        actorId: req.ctx.memberId,
+        action: 'expense.deleted',
+        entityType: 'Expense',
+        entityId: current.id,
+        before: snapshot(current),
+        ip: clientIp(req),
+      });
+    });
+    res.status(204).end();
+  }),
+);

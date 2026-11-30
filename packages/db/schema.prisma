@@ -1,6 +1,7 @@
 // Corporate Expense Tracker schema (see Corporate_Expense_Tracker_PRD.md).
 // Money is stored as integer minor units (paise) so totals never drift.
 // Phase 3+4: users, organisations, members with roles and a manager hierarchy, invites, audit log.
+// Phase 5: expenses.
 
 generator client {
   provider = "prisma-client-js"
@@ -22,6 +23,32 @@ enum InviteStatus {
   PENDING
   ACCEPTED
   REVOKED
+}
+
+enum ExpenseStatus {
+  DRAFT
+  NEEDS_CONFIRMATION
+  PENDING_APPROVAL
+  NEEDS_CLARIFICATION
+  APPROVED
+  REJECTED
+  WITHDRAWN
+}
+
+enum PaymentMethod {
+  CASH
+  UPI
+  CARD
+  BANK_TRANSFER
+  COMPANY_CARD
+  OTHER
+}
+
+enum ExpenseChannel {
+  APP
+  WHATSAPP
+  SLACK
+  EMAIL
 }
 
 model User {
@@ -59,6 +86,7 @@ model Organization {
   createdAt       DateTime        @default(now())
   members         OrgMember[]
   invites         EmployeeInvite[]
+  expenses        Expense[]
 }
 
 // A user's place in one organisation: role, and who their manager is.
@@ -76,6 +104,7 @@ model OrgMember {
   user           User         @relation(fields: [userId], references: [id])
   manager        OrgMember?   @relation("Reports", fields: [managerId], references: [id], onDelete: SetNull)
   reports        OrgMember[]  @relation("Reports")
+  expenses       Expense[]
 
   @@unique([organizationId, userId])
   @@index([organizationId, managerId])
@@ -120,4 +149,39 @@ model AuditLog {
 
   @@index([organizationId, createdAt])
   @@index([entityType, entityId])
+}
+
+// One business expense. Money is integer paise (minor units); the POC is INR only.
+// Phase 5 reaches DRAFT, PENDING_APPROVAL and WITHDRAWN; the other states are used by later phases.
+model Expense {
+  id               String         @id @default(cuid())
+  organizationId   String
+  submitterId      String
+  merchant         String
+  expenseDate      DateTime       @db.Date
+  amountMinor      Int
+  currency         String         @default("INR") @db.VarChar(3)
+  // Chart of Accounts link arrives with the accounts table; null until then.
+  glAccountId      String?
+  paymentMethod    PaymentMethod
+  businessPurpose  String
+  projectRef       String?
+  supplierGstin    String?
+  invoiceNumber    String?
+  taxCgstMinor     Int?
+  taxSgstMinor     Int?
+  taxIgstMinor     Int?
+  taxTotalMinor    Int?
+  sourceChannel    ExpenseChannel @default(APP)
+  sourceMessageId  String?
+  status           ExpenseStatus  @default(DRAFT)
+  submittedAt      DateTime?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+  organization     Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  submitter        OrgMember      @relation(fields: [submitterId], references: [id], onDelete: NoAction)
+
+  @@unique([organizationId, sourceChannel, sourceMessageId])
+  @@index([organizationId, status])
+  @@index([organizationId, submitterId, expenseDate])
 }

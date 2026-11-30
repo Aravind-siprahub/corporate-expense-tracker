@@ -1,8 +1,9 @@
+import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Building2 } from 'lucide-react';
 import { api } from '../../_lib/api';
 import { ROLE_LABEL } from '../../_lib/types';
-import { Loading, Notice, PageHeader, Panel, useMe } from '../../_components/Shell';
+import { Loading, Notice, PageHeader, Panel, btn, useMe } from '../../_components/Shell';
 
 interface Org {
   id: string;
@@ -22,7 +23,9 @@ export default function Home() {
 
   return (
     <>
-      <PageHeader title={`Hello, ${me.data?.user.name ?? ''}`} subtitle={m ? ROLE_LABEL[m.role] : undefined} />
+      <PageHeader title={`Hello, ${me.data?.user.name ?? ''}`} subtitle={m ? ROLE_LABEL[m.role] : undefined}
+        action={<Link to="/expenses/new" className={btn}>Add expense</Link>}
+      />
       <Notice error={org.error} />
       {org.data && (
         <Panel title="Your organisation" icon={Building2} tone="blue" className="max-w-xl">
@@ -47,7 +50,7 @@ export default function Home() {
         </Panel>
       )}
       <p className="mt-6 max-w-xl text-sm text-slate-500">
-        Expense submission and approvals are coming in the next release.
+        Manager approvals are coming in the next release. Expenses you submit wait for approval.
       </p>
     </>
   );

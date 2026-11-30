@@ -118,6 +118,76 @@ export const UpdateEmployeeSchema = z
   .strict()
   .refine((v) => Object.keys(v).length > 0, { message: 'Nothing to change' });
 
+// ── Corporate expenses ──
+export const CorpPaymentMethodSchema = z.enum(['CASH', 'UPI', 'CARD', 'BANK_TRANSFER', 'COMPANY_CARD', 'OTHER']);
+export const ExpenseStatusSchema = z.enum([
+  'DRAFT',
+  'NEEDS_CONFIRMATION',
+  'PENDING_APPROVAL',
+  'NEEDS_CLARIFICATION',
+  'APPROVED',
+  'REJECTED',
+  'WITHDRAWN',
+]);
+const taxMinor = z.number().int().min(0).max(2_000_000_000).nullable().optional();
+
+const expenseFields = {
+  merchant: z.string().trim().min(2, 'Enter the merchant').max(120),
+  expenseDate: day,
+  amountMinor: paise,
+  paymentMethod: CorpPaymentMethodSchema,
+  businessPurpose: z.string().trim().min(3, 'Enter the business purpose').max(300),
+  projectRef: z.string().trim().min(1).max(80).nullable().optional(),
+  supplierGstin: GstinSchema.nullable().optional(),
+  invoiceNumber: z.string().trim().min(1).max(60).nullable().optional(),
+  taxCgstMinor: taxMinor,
+  taxSgstMinor: taxMinor,
+  taxIgstMinor: taxMinor,
+  taxTotalMinor: taxMinor,
+};
+
+/** Tax figures must be consistent. Returns a message, or null when fine. (GSTIN is NOT required: that is company policy.) */
+export function taxProblem(v: {
+  amountMinor?: number | null;
+  taxCgstMinor?: number | null;
+  taxSgstMinor?: number | null;
+  taxIgstMinor?: number | null;
+  taxTotalMinor?: number | null;
+}): string | null {
+  const { taxCgstMinor: c, taxSgstMinor: s, taxIgstMinor: i, taxTotalMinor: t } = v;
+  if (i != null && (c != null || s != null)) return 'Use either CGST and SGST, or IGST, not both';
+  const sum = (c ?? 0) + (s ?? 0) + (i ?? 0);
+  const hasParts = c != null || s != null || i != null;
+  if (hasParts && t != null && t !== sum) return 'Total tax must equal CGST + SGST + IGST';
+  const total = t ?? (hasParts ? sum : null);
+  if (total != null && v.amountMinor != null && total > v.amountMinor) return 'Tax cannot be more than the amount';
+  return null;
+}
+
+export const CreateExpenseInputSchema = z
+  .object({ ...expenseFields, submit: z.boolean().optional() })
+  .strict()
+  .superRefine((v, ctx) => {
+    const m = taxProblem(v);
+    if (m) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['taxTotalMinor'], message: m });
+  });
+
+export const UpdateExpenseInputSchema = z
+  .object(expenseFields)
+  .partial()
+  .strict()
+  .refine((v) => Object.keys(v).length > 0, { message: 'Nothing to change' });
+
+export const ExpenseListQuerySchema = z.object({
+  status: ExpenseStatusSchema.optional(),
+  from: day.optional(),
+  to: day.optional(),
+  q: z.string().trim().max(100).optional(),
+  scope: z.enum(['mine', 'all']).default('all'),
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(25),
+});
+
 // Join an organisation with EITHER the verification code (typed by the person) OR the long token from the email link.
 export const AcceptInviteSchema = z
   .object({
