@@ -63,6 +63,7 @@ export interface ExpenseRow {
 }
 
 export interface ExpenseDetail extends ExpenseRow {
+  policyCheck: { preview: boolean; blocked: boolean; violations: import('./policy').Violation[] };
   timeline: { at: string; action: string; actor: string; before: unknown; after: unknown }[];
 }
 

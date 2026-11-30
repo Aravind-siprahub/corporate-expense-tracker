@@ -211,6 +211,81 @@ export const UpdateAccountSchema = z
 export const ImportAccountsSchema = z.object({ csv: z.string().min(1).max(80_000) }).strict();
 export const ACCOUNT_IMPORT_MAX_ROWS = 500;
 
+// ── Expense policies ──
+// The company decides every number. Nothing here has a default limit.
+export const PolicyTypeSchema = z.enum([
+  'PER_EXPENSE_LIMIT',
+  'DAILY_LIMIT',
+  'RECEIPT_REQUIRED_ABOVE',
+  'GST_REQUIRED_ABOVE',
+  'APPROVAL_THRESHOLD',
+  'DUPLICATE_WINDOW',
+]);
+export type PolicyType = z.infer<typeof PolicyTypeSchema>;
+export const PolicySeveritySchema = z.enum(['WARN', 'REQUIRE_REVIEW', 'BLOCK']);
+export type PolicySeverity = z.infer<typeof PolicySeveritySchema>;
+
+const rupeeMinor = z.number().int().min(1, 'Enter an amount above zero').max(2_000_000_000);
+export const POLICY_PARAMS = {
+  PER_EXPENSE_LIMIT: z.object({ maxAmountMinor: rupeeMinor }).strict(),
+  DAILY_LIMIT: z.object({ maxAmountMinor: rupeeMinor }).strict(),
+  RECEIPT_REQUIRED_ABOVE: z.object({ aboveMinor: rupeeMinor }).strict(),
+  GST_REQUIRED_ABOVE: z.object({ aboveMinor: rupeeMinor }).strict(),
+  APPROVAL_THRESHOLD: z.object({ aboveMinor: rupeeMinor }).strict(),
+  DUPLICATE_WINDOW: z.object({ days: z.number().int().min(1).max(30) }).strict(),
+} as const;
+
+/** Validates the params for a rule type. Returns the cleaned params, or a message. */
+export function checkPolicyParams(
+  type: PolicyType,
+  params: unknown,
+): { ok: true; params: Record<string, number> } | { ok: false; message: string } {
+  const r = POLICY_PARAMS[type].safeParse(params);
+  if (r.success) return { ok: true, params: r.data as Record<string, number> };
+  return { ok: false, message: r.error.issues.map((i) => `${i.path.join('.') || 'params'}: ${i.message}`).join('; ') };
+}
+
+const policyName = z.string().trim().min(2, 'Enter a name').max(120);
+export const CreatePolicySchema = z
+  .object({
+    name: policyName,
+    type: PolicyTypeSchema,
+    params: z.record(z.string(), z.unknown()),
+    severity: PolicySeveritySchema.optional(),
+    glAccountId: z.string().min(1).max(64).nullable().optional(),
+    active: z.boolean().optional(),
+  })
+  .strict()
+  .superRefine((v, ctx) => {
+    const c = checkPolicyParams(v.type, v.params);
+    if (!c.ok) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['params'], message: c.message });
+  });
+export const UpdatePolicySchema = z
+  .object({
+    name: policyName,
+    params: z.record(z.string(), z.unknown()),
+    severity: PolicySeveritySchema,
+    glAccountId: z.string().min(1).max(64).nullable(),
+    active: z.boolean(),
+  })
+  .partial()
+  .strict()
+  .refine((v) => Object.keys(v).length > 0, { message: 'Nothing to change' });
+export const PreviewPolicySchema = z
+  .object({
+    amountMinor: paise,
+    expenseDate: day,
+    merchant: z.string().trim().max(120).optional(),
+    glAccountId: z.string().min(1).max(64).nullable().optional(),
+    supplierGstin: z.string().trim().max(15).nullable().optional(),
+    receiptCount: z.number().int().min(0).max(20).optional(),
+    // Include this person's real expenses (same-day total, similar expenses). Optional.
+    submitterId: z.string().min(1).max(64).optional(),
+    // Test just one rule, even an inactive one.
+    ruleId: z.string().min(1).max(64).optional(),
+  })
+  .strict();
+
 // Join an organisation with EITHER the verification code (typed by the person) OR the long token from the email link.
 export const AcceptInviteSchema = z
   .object({

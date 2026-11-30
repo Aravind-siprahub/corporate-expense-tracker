@@ -1,7 +1,7 @@
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { History, Pencil, Receipt, Send, Trash2, Undo2 } from 'lucide-react';
-import { api } from '../../../_lib/api';
+import { History, Pencil, Receipt, Send, ShieldCheck, Trash2, Undo2 } from 'lucide-react';
+import { api, ApiError } from '../../../_lib/api';
 import { dayLabel, inr } from '../../../_lib/format';
 import {
   ACTION_LABEL,
@@ -11,6 +11,7 @@ import {
   badgeClass,
   type ExpenseDetail,
 } from '../../../_lib/expense';
+import { ViolationList } from '../../../_components/Violations';
 import { Loading, Notice, PageHeader, Panel, btn, btnGhost, useMe } from '../../../_components/Shell';
 
 const Row = ({ label, children }: { label: string; children: React.ReactNode }) => (
@@ -64,6 +65,11 @@ export default function ExpenseDetailPage() {
         action={<span className={badgeClass(e.status)}>{STATUS_LABEL[e.status]}</span>}
       />
       <Notice error={submit.error ?? withdraw.error ?? remove.error} />
+      {submit.error instanceof ApiError && submit.error.data?.details?.violations && (
+        <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50 p-4">
+          <ViolationList items={submit.error.data.details.violations} />
+        </div>
+      )}
 
       {mine && (
         <div className="mb-5 flex flex-wrap gap-3">
@@ -130,6 +136,19 @@ export default function ExpenseDetailPage() {
             <Row label="Submitted by">{e.submitter.name}</Row>
             <Row label="Source">{e.sourceChannel === 'APP' ? 'App' : e.sourceChannel}</Row>
           </dl>
+        </Panel>
+
+        <Panel title="Company rules" icon={ShieldCheck} tone="teal" className="lg:col-span-5">
+          {e.policyCheck.violations.length === 0 ? (
+            <p className="text-sm text-emerald-700">{e.policyCheck.preview ? 'No company rule is broken right now.' : 'No company rule was broken when this was submitted.'}</p>
+          ) : (
+            <>
+              <p className="mb-3 text-xs text-slate-500">
+                {e.policyCheck.preview ? 'A preview: the rules are checked again when you submit.' : 'Checked when this was submitted, against the rule versions shown.'}
+              </p>
+              <ViolationList items={e.policyCheck.violations} />
+            </>
+          )}
         </Panel>
 
         <Panel title="History" icon={History} tone="slate" className="lg:col-span-2">

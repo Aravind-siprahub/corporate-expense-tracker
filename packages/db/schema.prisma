@@ -1,7 +1,7 @@
 // Corporate Expense Tracker schema (see Corporate_Expense_Tracker_PRD.md).
 // Money is stored as integer minor units (paise) so totals never drift.
 // Phase 3+4: users, organisations, members with roles and a manager hierarchy, invites, audit log.
-// Phase 5: expenses. Phase 6: chart of accounts.
+// Phase 5: expenses. Phase 6: chart of accounts. Phase 7: expense policies.
 
 generator client {
   provider = "prisma-client-js"
@@ -33,6 +33,22 @@ enum ExpenseStatus {
   APPROVED
   REJECTED
   WITHDRAWN
+}
+
+enum PolicyType {
+  PER_EXPENSE_LIMIT
+  DAILY_LIMIT
+  RECEIPT_REQUIRED_ABOVE
+  GST_REQUIRED_ABOVE
+  APPROVAL_THRESHOLD
+  DUPLICATE_WINDOW
+}
+
+// WARN: shown to everyone. REQUIRE_REVIEW: a human must review (never auto-approved). BLOCK: cannot be submitted.
+enum PolicySeverity {
+  WARN
+  REQUIRE_REVIEW
+  BLOCK
 }
 
 enum PaymentMethod {
@@ -88,6 +104,8 @@ model Organization {
   invites         EmployeeInvite[]
   expenses        Expense[]
   accounts        GlAccount[]
+  policies        Policy[]
+  violations      PolicyViolation[]
 }
 
 // A user's place in one organisation: role, and who their manager is.
@@ -182,6 +200,7 @@ model Expense {
   organization     Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   submitter        OrgMember      @relation(fields: [submitterId], references: [id], onDelete: NoAction)
   glAccount        GlAccount?     @relation(fields: [glAccountId], references: [id], onDelete: NoAction)
+  violations       PolicyViolation[]
 
   @@unique([organizationId, sourceChannel, sourceMessageId])
   @@index([organizationId, status])
@@ -205,7 +224,53 @@ model GlAccount {
   parent         GlAccount?   @relation("AccountTree", fields: [parentId], references: [id], onDelete: SetNull)
   children       GlAccount[]  @relation("AccountTree")
   expenses       Expense[]
+  policies       Policy[]
 
   @@unique([organizationId, code])
   @@index([organizationId, active])
+}
+
+// A company expense rule. Rules are data, evaluated by plain code (never by the AI). The thresholds and limits are
+// whatever the company configures: nothing is pre-filled. Every change bumps the version.
+model Policy {
+  id             String           @id @default(cuid())
+  organizationId String
+  name           String
+  type           PolicyType
+  // Shape depends on the type and is validated when saved (see the validators package).
+  params         Json
+  severity       PolicySeverity   @default(WARN)
+  // When set, the rule applies only to expenses coded to this account or one of its sub-accounts.
+  glAccountId    String?
+  active         Boolean          @default(true)
+  version        Int              @default(1)
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  organization   Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  glAccount      GlAccount?       @relation(fields: [glAccountId], references: [id], onDelete: NoAction)
+  violations     PolicyViolation[]
+
+  @@index([organizationId, active])
+}
+
+// The result of checking one submitted expense against one rule. It records the rule as it was at that moment, so
+// changing a rule later never rewrites what an old expense was checked against.
+model PolicyViolation {
+  id             String         @id @default(cuid())
+  organizationId String
+  expenseId      String
+  policyId       String
+  policyName     String
+  policyVersion  Int
+  ruleSnapshot   Json
+  code           String
+  message        String
+  severity       PolicySeverity
+  createdAt      DateTime       @default(now())
+  organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  expense        Expense        @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+  policy         Policy         @relation(fields: [policyId], references: [id], onDelete: NoAction)
+
+  @@index([organizationId, expenseId])
+  @@index([policyId])
 }

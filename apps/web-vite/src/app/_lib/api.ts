@@ -52,7 +52,10 @@ export class ApiError extends Error {
     public status: number,
     message: string,
     /** The full error body from the server, for screens that show extra detail (such as import problems). */
-    public data?: { problems?: { line: number; message: string }[] } | null,
+    public data?: {
+      problems?: { line: number; message: string }[];
+      details?: { violations?: { policyName: string; policyVersion: number; code: string; message: string; severity: 'WARN' | 'REQUIRE_REVIEW' | 'BLOCK' }[] };
+    } | null,
   ) {
     super(message);
   }

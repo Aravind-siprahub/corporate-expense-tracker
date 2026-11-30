@@ -10,6 +10,8 @@ import {
 import { HttpError, parse, requireOrg, wrap } from '../../lib';
 import { audit, clientIp } from '../../audit';
 import { visibleMemberIds } from '../../rbac';
+import { assertNotBlocked, checkExpense, publicViolation, replaceViolations } from '../../policyService';
+import type { Evaluation } from '../../policyEngine';
 import { canEdit, canTransition, keyFieldsChanged, statusAfterEdit, type ExpenseStatus } from '../../expenseState';
 
 export const expenses = Router();
@@ -152,6 +154,18 @@ expenses.post(
     if (body.glAccountId) await assertAccountUsable(orgId, body.glAccountId);
     const status: ExpenseStatus = submit ? 'PENDING_APPROVAL' : 'DRAFT';
 
+    // Company rules are checked when an expense is submitted. A BLOCK rule refuses the submission (nothing is saved).
+    let evaluation: Evaluation | null = null;
+    if (submit) {
+      evaluation = await checkExpense(
+        prisma,
+        orgId,
+        { amountMinor: body.amountMinor, expenseDate: body.expenseDate, merchant: body.merchant, supplierGstin: body.supplierGstin ?? null, glAccountId: body.glAccountId ?? null },
+        { submitterId: req.ctx.memberId },
+      );
+      assertNotBlocked(evaluation);
+    }
+
     const created = await prisma.$transaction(async (tx) => {
       const e = await tx.expense.create({
         data: {
@@ -185,6 +199,7 @@ expenses.post(
           after: { status },
           ip: clientIp(req),
         });
+        await replaceViolations(tx, orgId, e.id, evaluation!);
       }
       return e;
     });
@@ -208,8 +223,27 @@ expenses.get(
       include: { user: { select: { name: true } } },
     });
     const nameOf = new Map(actors.map((a) => [a.id, a.user.name]));
+
+    // Submitted expenses show the check as it was made then (with the rule versions). Drafts show a live preview.
+    let policyCheck: { preview: boolean; blocked: boolean; violations: ReturnType<typeof publicViolation>[] };
+    if (e.status === 'DRAFT' || e.status === 'NEEDS_CONFIRMATION') {
+      const ev = await checkExpense(
+        prisma,
+        req.ctx.orgId!,
+        { amountMinor: e.amountMinor, expenseDate: dayString(e.expenseDate), merchant: e.merchant, supplierGstin: e.supplierGstin, glAccountId: e.glAccountId },
+        { submitterId: e.submitterId, excludeExpenseId: e.id },
+      );
+      policyCheck = { preview: true, blocked: ev.blocked, violations: ev.violations.map(publicViolation) };
+    } else {
+      const rows = await prisma.policyViolation.findMany({
+        where: { organizationId: req.ctx.orgId, expenseId: e.id },
+        orderBy: { createdAt: 'asc' },
+      });
+      policyCheck = { preview: false, blocked: false, violations: rows.map(publicViolation) };
+    }
     res.json({
       ...view(e),
+      policyCheck,
       timeline: events.map((x) => ({
         at: x.createdAt,
         action: x.action,
@@ -246,6 +280,24 @@ expenses.patch(
     if (changed.length === 0) return res.json(view(current));
 
     const nextStatus = statusAfterEdit(current.status);
+
+    // An edit to a submitted expense is checked against the rules again; a BLOCK rule refuses the edit.
+    let evaluation: Evaluation | null = null;
+    if (nextStatus === 'PENDING_APPROVAL') {
+      evaluation = await checkExpense(
+        prisma,
+        orgId,
+        {
+          amountMinor: merged.amountMinor as number,
+          expenseDate: merged.expenseDate as string,
+          merchant: merged.merchant as string,
+          supplierGstin: (merged.supplierGstin as string | null) ?? null,
+          glAccountId: (merged.glAccountId as string | null) ?? null,
+        },
+        { submitterId: current.submitterId, excludeExpenseId: current.id },
+      );
+      assertNotBlocked(evaluation);
+    }
     const approvalReset =
       (current.status === 'PENDING_APPROVAL' && keyFieldsChanged(changed)) || current.status === 'NEEDS_CLARIFICATION';
 
@@ -261,6 +313,7 @@ expenses.patch(
       });
       if (!r.count) throw new HttpError(409, 'This expense changed while you were editing. Reload and try again.');
       const e = await tx.expense.findUniqueOrThrow({ where: { id: current.id }, include });
+      if (evaluation) await replaceViolations(tx, orgId, current.id, evaluation);
       await audit(tx, {
         orgId,
         actorId: req.ctx.memberId,
@@ -285,12 +338,24 @@ async function transition(req: Request, id: string, to: ExpenseStatus, action: s
   if (!canTransition(current.status, to)) {
     throw new HttpError(409, `An expense that is ${current.status.toLowerCase().replace(/_/g, ' ')} cannot be ${to === 'WITHDRAWN' ? 'withdrawn' : 'submitted'}`);
   }
+  // Submitting checks the company rules first; a BLOCK rule leaves the expense as it was.
+  let evaluation: Evaluation | null = null;
+  if (to === 'PENDING_APPROVAL') {
+    evaluation = await checkExpense(
+      prisma,
+      orgId,
+      { amountMinor: current.amountMinor, expenseDate: dayString(current.expenseDate), merchant: current.merchant, supplierGstin: current.supplierGstin, glAccountId: current.glAccountId },
+      { submitterId: current.submitterId, excludeExpenseId: current.id },
+    );
+    assertNotBlocked(evaluation);
+  }
   return prisma.$transaction(async (tx) => {
     const r = await tx.expense.updateMany({
       where: { id, organizationId: orgId, status: current.status },
       data: { status: to, ...(to === 'PENDING_APPROVAL' ? { submittedAt: new Date() } : {}) },
     });
     if (!r.count) throw new HttpError(409, 'This expense changed. Reload and try again.');
+    if (evaluation) await replaceViolations(tx, orgId, id, evaluation);
     await audit(tx, {
       orgId,
       actorId: req.ctx.memberId,

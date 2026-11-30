@@ -121,7 +121,7 @@ function Accounts() {
                     </form>
                   ) : (
                     <div className="flex flex-wrap items-center gap-3">
-                      <div className="min-w-0 flex-1">
+                      <div className="min-w-[13rem] flex-1">
                         <div className="text-sm font-semibold text-slate-800">
                           <span className="mr-2 font-mono text-xs text-slate-500">{a.code}</span>
                           {a.name}
