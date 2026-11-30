@@ -2,6 +2,7 @@
 // Money is stored as integer minor units (paise) so totals never drift.
 // Phase 3+4: users, organisations, members with roles and a manager hierarchy, invites, audit log.
 // Phase 5: expenses. Phase 6: chart of accounts. Phase 7: expense policies. Phase 8: approvals. Phase 9: receipts & AI. Phase 10: confirmation and corrections.
+// Phase 13: channel pipeline (identities, inbound messages, conversations).
 
 generator client {
   provider = "prisma-client-js"
@@ -78,6 +79,29 @@ enum ExpenseChannel {
   WHATSAPP
   SLACK
   EMAIL
+  // Development simulator only; never used in production.
+  CONSOLE
+}
+
+// Where a chat message came from. CONSOLE is the local simulator used for development and tests.
+enum MessageChannel {
+  WHATSAPP
+  SLACK
+  EMAIL
+  CONSOLE
+}
+
+enum InboundStatus {
+  RECEIVED
+  PROCESSING
+  DONE
+  FAILED
+  IGNORED
+}
+
+enum ConversationKind {
+  AWAITING_CONFIRMATION
+  AWAITING_AMOUNT
 }
 
 enum ExtractionStatus {
@@ -129,6 +153,7 @@ model Organization {
   policies        Policy[]
   violations      PolicyViolation[]
   receipts        Receipt[]
+  channelIdentities ChannelIdentity[]
 }
 
 // A user's place in one organisation: role, and who their manager is.
@@ -149,6 +174,7 @@ model OrgMember {
   expenses       Expense[]    @relation("ExpenseSubmitter")
   assignedExpenses Expense[]  @relation("ExpenseApprover")
   uploadedReceipts Receipt[]  @relation("ReceiptUploader")
+  channelIdentities ChannelIdentity[]
 
   @@unique([organizationId, userId])
   @@index([organizationId, managerId])
@@ -350,4 +376,83 @@ model Receipt {
   @@index([organizationId, sha256])
   @@index([organizationId, expenseId])
   @@index([organizationId, uploaderId])
+}
+
+// A phone number, Slack user or email address that belongs to one employee. Trusted only after the employee proved
+// they hold it (see ChannelLinkCode). One identity can belong to one person in the whole system.
+model ChannelIdentity {
+  id             String         @id @default(cuid())
+  organizationId String
+  memberId       String
+  channel        MessageChannel
+  externalId     String
+  verifiedAt     DateTime       @default(now())
+  createdAt      DateTime       @default(now())
+  organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  member         OrgMember      @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@unique([channel, externalId])
+  @@index([memberId])
+}
+
+// One-time code an employee generates in the app and then SENDS from their phone / Slack to prove they hold it.
+// (Inbound proof: no outbound message template is needed.) Only a hash is stored.
+model ChannelLinkCode {
+  id             String         @id @default(cuid())
+  organizationId String
+  memberId       String
+  channel        MessageChannel
+  codeHash       String
+  expiresAt      DateTime
+  usedAt         DateTime?
+  createdAt      DateTime       @default(now())
+
+  @@index([codeHash])
+  @@index([memberId, channel])
+}
+
+// Every message a channel delivers, and the queue the worker reads. Idempotent: the same provider message id is stored once.
+// No foreign keys on purpose (like the audit log). For an unknown sender nothing but a hash and the last 4 characters of
+// the sender id is kept, and no text.
+model InboundMessage {
+  id               String         @id @default(cuid())
+  channel          MessageChannel
+  providerMessageId String
+  organizationId   String?
+  memberId         String?
+  // Kept only for people we recognise (needed to reply). Unknown senders: null, only the hash and last 4 characters remain.
+  externalId       String?
+  externalIdHash   String
+  externalIdMasked String
+  text             String?
+  // Where the attachment can be fetched from (provider media id, or a storage key for the simulator).
+  attachmentRef    Json?
+  status           InboundStatus  @default(RECEIVED)
+  attempts         Int            @default(0)
+  runAfter         DateTime       @default(now())
+  claimedAt        DateTime?
+  lastError        String?
+  // What the system answered (text only), for support and tests.
+  replies          Json?
+  createdAt        DateTime       @default(now())
+  processedAt      DateTime?
+
+  @@unique([channel, providerMessageId])
+  @@index([status, runAfter])
+  @@index([channel, externalIdHash, createdAt])
+}
+
+// Where a conversation with one employee on one channel currently stands (for example "waiting for YES").
+model ConversationState {
+  id             String           @id @default(cuid())
+  organizationId String
+  memberId       String
+  channel        MessageChannel
+  kind           ConversationKind
+  expenseId      String?
+  data           Json?
+  expiresAt      DateTime
+  updatedAt      DateTime         @updatedAt
+
+  @@unique([memberId, channel])
 }

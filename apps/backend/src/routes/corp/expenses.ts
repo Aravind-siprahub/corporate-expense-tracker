@@ -5,9 +5,7 @@ import {
   CreateExpenseFromReceiptSchema,
   CreateExpenseInputSchema,
   ExpenseListQuerySchema,
-  ReceiptExtractionResultSchema,
   UpdateExpenseInputSchema,
-  taxProblem,
 } from '@repo/validators';
 import { HttpError, parse, requireOrg, wrap } from '../../lib';
 import { audit, clientIp } from '../../audit';
@@ -16,86 +14,37 @@ import { assertNotBlocked, checkExpense, publicViolation, replaceViolations } fr
 import type { Evaluation } from '../../policyEngine';
 import { applyRouting, notifyRouted } from '../../approvalService';
 import { canDecide, type Route } from '../../approvalRouting';
-import { computeCorrections } from '../../aiCorrections';
-import { canEdit, canTransition, keyFieldsChanged, statusAfterEdit, type ExpenseStatus } from '../../expenseState';
+import { canTransition, type ExpenseStatus } from '../../expenseState';
+import {
+  assertAccountUsable,
+  assertNotFuture,
+  createFromReceipt,
+  discardExpense,
+  editExpense,
+  expenseInclude,
+  expenseSnapshot,
+  expenseView,
+  submitExpense,
+  toDate,
+  dayString,
+  type Actor,
+  type ExpenseRow,
+} from '../../expenseService';
 
 export const expenses = Router();
 
-const include = {
-  submitter: { include: { user: { select: { name: true, email: true } } } },
-  glAccount: { select: { id: true, code: true, name: true, active: true } },
-  receipts: {
-    select: {
-      id: true,
-      mimeType: true,
-      sizeBytes: true,
-      sha256: true,
-      pageCount: true,
-      extractionStatus: true,
-      extractionModel: true,
-      createdAt: true,
-    },
-    orderBy: { createdAt: 'asc' },
-  },
-} as const;
-type Row = Prisma.ExpenseGetPayload<{ include: typeof include }>;
+const include = expenseInclude;
+type Row = ExpenseRow;
+const view = expenseView;
+const snapshot = expenseSnapshot;
 
-const dayString = (d: Date) => d.toISOString().slice(0, 10);
-const toDate = (s: string) => new Date(`${s}T00:00:00.000Z`);
-
-/** Today's date (YYYY-MM-DD) in the organisation's timezone, so "not in the future" is right around midnight IST. */
-function todayIn(timezone: string): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(
-    new Date(),
-  );
-}
-
-/** An expense can only be coded to an active account of the caller's own organisation. */
-async function assertAccountUsable(organizationId: string, glAccountId: string) {
-  const a = await prisma.glAccount.findFirst({ where: { id: glAccountId, organizationId }, select: { active: true } });
-  if (!a) throw new HttpError(400, 'That account was not found');
-  if (!a.active) throw new HttpError(400, 'That account is no longer active');
-}
-
-async function assertNotFuture(organizationId: string, expenseDate: string) {
-  const org = await prisma.organization.findUniqueOrThrow({ where: { id: organizationId }, select: { timezone: true } });
-  if (expenseDate > todayIn(org.timezone)) throw new HttpError(400, 'The expense date cannot be in the future');
-}
-
-const view = (e: Row) => ({
-  id: e.id,
-  status: e.status,
-  merchant: e.merchant,
-  expenseDate: dayString(e.expenseDate),
-  amountMinor: e.amountMinor,
-  currency: e.currency,
-  paymentMethod: e.paymentMethod,
-  glAccountId: e.glAccountId,
-  glAccount: e.glAccount,
-  businessPurpose: e.businessPurpose,
-  projectRef: e.projectRef,
-  supplierGstin: e.supplierGstin,
-  invoiceNumber: e.invoiceNumber,
-  taxCgstMinor: e.taxCgstMinor,
-  taxSgstMinor: e.taxSgstMinor,
-  taxIgstMinor: e.taxIgstMinor,
-  taxTotalMinor: e.taxTotalMinor,
-  sourceChannel: e.sourceChannel,
-  aiConfidence: e.aiConfidence,
-  fieldConfidence: e.fieldConfidence,
-  aiExtractedJson: e.aiExtractedJson,
-  receipts: e.receipts,
-  submittedAt: e.submittedAt,
-  createdAt: e.createdAt,
-  updatedAt: e.updatedAt,
-  submitter: { id: e.submitterId, name: e.submitter.user.name, email: e.submitter.user.email },
-});
-
-const snapshot = (e: Row) => ({
-  merchant: e.merchant,
-  expenseDate: dayString(e.expenseDate),
-  amountMinor: e.amountMinor,
-  status: e.status,
+/** The logged-in user as the service layer's Actor. */
+const actorOf = (req: Request): Actor => ({
+  orgId: req.ctx.orgId!,
+  memberId: req.ctx.memberId!,
+  userId: req.ctx.userId,
+  role: req.ctx.role!,
+  ip: clientIp(req),
 });
 
 /** Loads an expense the caller may see in their organisation, or throws 404 (the same answer for "not yours" and "does not exist"). */
@@ -250,136 +199,8 @@ expenses.post(
   '/corp/expenses/from-receipt',
   requireOrg,
   wrap(async (req, res) => {
-    const body = parse<ReturnType<typeof CreateExpenseFromReceiptSchema.parse>>(
-      CreateExpenseFromReceiptSchema,
-      req.body,
-    );
-    const orgId = req.ctx.orgId!;
-    const memberId = req.ctx.memberId!;
-
-    const receipt = await prisma.receipt.findFirst({
-      where: { id: body.receiptId, organizationId: orgId },
-    });
-    if (!receipt) throw new HttpError(404, 'Receipt not found');
-    if (receipt.uploaderId !== memberId) {
-      throw new HttpError(403, 'Only the person who uploaded this receipt can create an expense from it');
-    }
-    if (receipt.expenseId) {
-      throw new HttpError(409, 'This receipt is already linked to an expense');
-    }
-
-    const parsedExtraction = receipt.extractedJson
-      ? ReceiptExtractionResultSchema.safeParse(receipt.extractedJson)
-      : null;
-    const ext = parsedExtraction?.success ? parsedExtraction.data : null;
-
-    // Resolve suggested account ID if caller didn't explicitly override glAccountId
-    let glAccountId: string | null = body.glAccountId !== undefined ? body.glAccountId : null;
-    if (body.glAccountId === undefined && ext?.suggestedAccount?.code) {
-      const acc = await prisma.glAccount.findFirst({
-        where: { organizationId: orgId, code: ext.suggestedAccount.code, active: true },
-        select: { id: true },
-      });
-      glAccountId = acc?.id ?? null;
-    }
-    if (glAccountId) await assertAccountUsable(orgId, glAccountId);
-
-    const org = await prisma.organization.findUniqueOrThrow({
-      where: { id: orgId },
-      select: { timezone: true },
-    });
-    const today = todayIn(org.timezone);
-
-    const merchant = (body.merchant ?? ext?.fields.merchant ?? 'Receipt expense').trim().slice(0, 120);
-    if (merchant.length < 2) throw new HttpError(400, 'merchant: Enter the merchant');
-
-    const expenseDate = body.expenseDate ?? ext?.fields.expenseDate ?? today;
-    if (expenseDate > today) throw new HttpError(400, 'The expense date cannot be in the future');
-
-    const amountMinor = body.amountMinor ?? ext?.fields.amountMinor ?? null;
-    if (amountMinor == null || amountMinor <= 0 || amountMinor > 2_000_000_000) {
-      throw new HttpError(400, 'amountMinor: Enter an amount greater than zero');
-    }
-
-    const paymentMethod = body.paymentMethod ?? 'UPI';
-    const businessPurpose = (body.businessPurpose ?? `Receipt from ${merchant}`).trim().slice(0, 300);
-    if (businessPurpose.length < 3) throw new HttpError(400, 'businessPurpose: Enter the business purpose');
-
-    const supplierGstin =
-      body.supplierGstin !== undefined ? body.supplierGstin : (ext?.fields.supplierGstin ?? null);
-    const invoiceNumber =
-      body.invoiceNumber !== undefined ? body.invoiceNumber : (ext?.fields.invoiceNumber ?? null);
-    const taxCgstMinor =
-      body.taxCgstMinor !== undefined ? body.taxCgstMinor : (ext?.fields.taxCgstMinor ?? null);
-    const taxSgstMinor =
-      body.taxSgstMinor !== undefined ? body.taxSgstMinor : (ext?.fields.taxSgstMinor ?? null);
-    const taxIgstMinor =
-      body.taxIgstMinor !== undefined ? body.taxIgstMinor : (ext?.fields.taxIgstMinor ?? null);
-    const taxTotalMinor =
-      body.taxTotalMinor !== undefined ? body.taxTotalMinor : (ext?.fields.taxTotalMinor ?? null);
-
-    const problem = taxProblem({
-      amountMinor,
-      taxCgstMinor,
-      taxSgstMinor,
-      taxIgstMinor,
-      taxTotalMinor,
-    });
-    if (problem) throw new HttpError(400, problem);
-
-    // Keep the original AI values separate from what the employee enters or later edits
-    const aiSnapshot = ext
-      ? {
-          model: receipt.extractionModel,
-          fields: ext.fields,
-          suggestedAccount: ext.suggestedAccount,
-          flags: ext.flags,
-        }
-      : null;
-
-    const created = await prisma.$transaction(async (tx) => {
-      const e = await tx.expense.create({
-        data: {
-          organizationId: orgId,
-          submitterId: memberId,
-          merchant,
-          expenseDate: toDate(expenseDate),
-          amountMinor,
-          paymentMethod,
-          glAccountId,
-          businessPurpose,
-          projectRef: body.projectRef ?? null,
-          supplierGstin,
-          invoiceNumber,
-          taxCgstMinor,
-          taxSgstMinor,
-          taxIgstMinor,
-          taxTotalMinor,
-          sourceChannel: 'APP',
-          status: 'NEEDS_CONFIRMATION',
-          aiConfidence: ext?.overallConfidence ?? null,
-          fieldConfidence: (ext?.fieldConfidence ?? undefined) as Prisma.InputJsonValue | undefined,
-          aiExtractedJson: (aiSnapshot ?? undefined) as Prisma.InputJsonValue | undefined,
-        },
-      });
-      await tx.receipt.update({
-        where: { id: receipt.id },
-        data: { expenseId: e.id },
-      });
-      const full = await tx.expense.findUniqueOrThrow({ where: { id: e.id }, include });
-      await audit(tx, {
-        orgId,
-        actorId: memberId,
-        action: 'expense.created_from_receipt',
-        entityType: 'Expense',
-        entityId: e.id,
-        after: { ...snapshot(full), receiptId: receipt.id },
-        ip: clientIp(req),
-      });
-      return full;
-    });
-
-    res.status(201).json(view(created));
+    const body = parse<ReturnType<typeof CreateExpenseFromReceiptSchema.parse>>(CreateExpenseFromReceiptSchema, req.body);
+    res.status(201).json(view(await createFromReceipt(actorOf(req), body)));
   }),
 );
 
@@ -472,157 +293,38 @@ expenses.patch(
   requireOrg,
   wrap(async (req, res) => {
     const body = parse<Record<string, unknown>>(UpdateExpenseInputSchema, req.body);
-    const orgId = req.ctx.orgId!;
     const current = await loadVisible(req, req.params.id);
     assertOwner(req, current);
-    if (!canEdit(current.status)) throw new HttpError(409, 'This expense can no longer be edited');
-
-    // Cross-field rules are checked on the result of the edit, not on the patch alone.
-    const merged = { ...view(current), ...body } as ReturnType<typeof view> & Record<string, unknown>;
-    const problem = taxProblem(merged);
-    if (problem) throw new HttpError(400, problem);
-    if (typeof body.expenseDate === 'string') await assertNotFuture(orgId, body.expenseDate);
-    if (typeof body.glAccountId === 'string' && body.glAccountId !== current.glAccountId) {
-      await assertAccountUsable(orgId, body.glAccountId);
-    }
-
-    const before = view(current) as Record<string, unknown>;
-    const changed = Object.keys(body).filter((k) => JSON.stringify(body[k] ?? null) !== JSON.stringify(before[k] ?? null));
-    if (changed.length === 0) return res.json(view(current));
-
-    const nextStatus = statusAfterEdit(current.status);
-
-    // An edit to a submitted expense is checked against the rules again; a BLOCK rule refuses the edit.
-    let evaluation: Evaluation | null = null;
-    if (nextStatus === 'PENDING_APPROVAL') {
-      evaluation = await checkExpense(
-        prisma,
-        orgId,
-        {
-          amountMinor: merged.amountMinor as number,
-          expenseDate: merged.expenseDate as string,
-          merchant: merged.merchant as string,
-          supplierGstin: (merged.supplierGstin as string | null) ?? null,
-          glAccountId: (merged.glAccountId as string | null) ?? null,
-        },
-        { submitterId: current.submitterId, excludeExpenseId: current.id },
-      );
-      assertNotBlocked(evaluation);
-    }
-    const approvalReset =
-      (current.status === 'PENDING_APPROVAL' && keyFieldsChanged(changed)) || current.status === 'NEEDS_CLARIFICATION';
-
-    let resubmitPlan: Route | null = null;
-    const updated = await prisma.$transaction(async (tx) => {
-      // The status guard makes a concurrent withdraw or decision win over this edit.
-      const r = await tx.expense.updateMany({
-        where: { id: current.id, organizationId: orgId, status: current.status },
-        data: {
-          ...Object.fromEntries(changed.map((k) => [k, k === 'expenseDate' ? toDate(body[k] as string) : body[k]])),
-          status: nextStatus,
-          ...(nextStatus === 'PENDING_APPROVAL' && current.status !== 'PENDING_APPROVAL' ? { submittedAt: new Date() } : {}),
-        },
-      });
-      if (!r.count) throw new HttpError(409, 'This expense changed while you were editing. Reload and try again.');
-      const e = await tx.expense.findUniqueOrThrow({ where: { id: current.id }, include });
-      if (evaluation) await replaceViolations(tx, orgId, current.id, evaluation);
-      await audit(tx, {
-        orgId,
-        actorId: req.ctx.memberId,
-        action: 'expense.updated',
-        entityType: 'Expense',
-        entityId: current.id,
-        before: { ...Object.fromEntries(changed.map((k) => [k, before[k]])), status: current.status },
-        after: { ...Object.fromEntries(changed.map((k) => [k, body[k] ?? null])), status: e.status, approvalReset },
-        ip: clientIp(req),
-      });
-      if (current.status === 'NEEDS_CLARIFICATION' && evaluation) {
-        // Answering a clarification request sends it back to the approver (or approves it, if nothing needs a person).
-        resubmitPlan = await applyRouting(tx, { orgId, expenseId: current.id, submitterId: current.submitterId, evaluation, actorId: req.ctx.memberId ?? null, ip: clientIp(req) });
-        return tx.expense.findUniqueOrThrow({ where: { id: current.id }, include });
-      }
-      return e;
-    });
-    if (resubmitPlan && evaluation) void notifyRouted(orgId, current.id, resubmitPlan, evaluation.needsReview);
-    res.json(view(updated));
+    res.json(view(await editExpense(actorOf(req), current, body)));
   }),
 );
 
 // ── Status changes (owner only) ─────────────────────────────────────────────
-async function transition(req: Request, id: string, to: ExpenseStatus, action: string) {
+async function withdraw(req: Request, id: string) {
   const orgId = req.ctx.orgId!;
   const current = await loadVisible(req, id);
   assertOwner(req, current);
-  if (!canTransition(current.status, to)) {
-    throw new HttpError(409, `An expense that is ${current.status.toLowerCase().replace(/_/g, ' ')} cannot be ${to === 'WITHDRAWN' ? 'withdrawn' : 'submitted'}`);
+  if (!canTransition(current.status, 'WITHDRAWN')) {
+    throw new HttpError(409, `An expense that is ${current.status.toLowerCase().replace(/_/g, ' ')} cannot be withdrawn`);
   }
-  // Submitting checks the company rules first; a BLOCK rule leaves the expense as it was.
-  let evaluation: Evaluation | null = null;
-  if (to === 'PENDING_APPROVAL') {
-    evaluation = await checkExpense(
-      prisma,
-      orgId,
-      { amountMinor: current.amountMinor, expenseDate: dayString(current.expenseDate), merchant: current.merchant, supplierGstin: current.supplierGstin, glAccountId: current.glAccountId },
-      { submitterId: current.submitterId, excludeExpenseId: current.id },
-    );
-    assertNotBlocked(evaluation);
-  }
-  // Confirming an expense the AI filled in: record what the employee had to correct (the AI's own values are kept untouched).
-  const corrections =
-    current.status === 'NEEDS_CONFIRMATION' && to === 'PENDING_APPROVAL'
-      ? computeCorrections(current.aiExtractedJson, {
-          merchant: current.merchant,
-          expenseDate: dayString(current.expenseDate),
-          amountMinor: current.amountMinor,
-          supplierGstin: current.supplierGstin,
-          invoiceNumber: current.invoiceNumber,
-          taxCgstMinor: current.taxCgstMinor,
-          taxSgstMinor: current.taxSgstMinor,
-          taxIgstMinor: current.taxIgstMinor,
-          taxTotalMinor: current.taxTotalMinor,
-          accountCode: current.glAccount?.code ?? null,
-        })
-      : null;
-  let plan: Route | null = null;
-  const result = await prisma.$transaction(async (tx) => {
+  return prisma.$transaction(async (tx) => {
     const r = await tx.expense.updateMany({
       where: { id, organizationId: orgId, status: current.status },
-      data: {
-        status: to,
-        ...(to === 'PENDING_APPROVAL' ? { submittedAt: new Date() } : {}),
-        ...(corrections ? { aiCorrections: corrections as unknown as Prisma.InputJsonValue } : {}),
-      },
+      data: { status: 'WITHDRAWN' },
     });
     if (!r.count) throw new HttpError(409, 'This expense changed. Reload and try again.');
-    if (evaluation) await replaceViolations(tx, orgId, id, evaluation);
-    if (corrections) {
-      await audit(tx, {
-        orgId,
-        actorId: req.ctx.memberId,
-        action: 'expense.confirmed',
-        entityType: 'Expense',
-        entityId: id,
-        after: { correctedFields: corrections.corrected.map((c) => c.field), accountAccepted: corrections.account.accepted },
-        ip: clientIp(req),
-      });
-    }
     await audit(tx, {
       orgId,
       actorId: req.ctx.memberId,
-      action,
+      action: 'expense.withdrawn',
       entityType: 'Expense',
       entityId: id,
       before: { status: current.status },
-      after: { status: to },
+      after: { status: 'WITHDRAWN' },
       ip: clientIp(req),
     });
-    if (evaluation) {
-      plan = await applyRouting(tx, { orgId, expenseId: id, submitterId: current.submitterId, evaluation, actorId: req.ctx.memberId ?? null, ip: clientIp(req) });
-    }
     return tx.expense.findUniqueOrThrow({ where: { id }, include });
   });
-  if (plan && evaluation) void notifyRouted(orgId, id, plan, evaluation.needsReview);
-  return result;
 }
 
 // Submitting always means "waiting for approval" for now: approval rules and thresholds come in later phases,
@@ -631,7 +333,9 @@ expenses.post(
   '/corp/expenses/:id/submit',
   requireOrg,
   wrap(async (req, res) => {
-    res.json(view(await transition(req, req.params.id, 'PENDING_APPROVAL', 'expense.submitted')));
+    const current = await loadVisible(req, req.params.id);
+    assertOwner(req, current);
+    res.json(view(await submitExpense(actorOf(req), current)));
   }),
 );
 
@@ -639,7 +343,7 @@ expenses.post(
   '/corp/expenses/:id/withdraw',
   requireOrg,
   wrap(async (req, res) => {
-    res.json(view(await transition(req, req.params.id, 'WITHDRAWN', 'expense.withdrawn')));
+    res.json(view(await withdraw(req, req.params.id)));
   }),
 );
 
@@ -648,28 +352,9 @@ expenses.delete(
   '/corp/expenses/:id',
   requireOrg,
   wrap(async (req, res) => {
-    const orgId = req.ctx.orgId!;
     const current = await loadVisible(req, req.params.id);
     assertOwner(req, current);
-    // A draft, or an AI-read expense that has not been confirmed yet ("discard"), can be removed. Anything submitted is
-    // withdrawn instead so the history stays. A discarded expense's receipt stays stored, unlinked.
-    if (current.status !== 'DRAFT' && current.status !== 'NEEDS_CONFIRMATION') {
-      throw new HttpError(409, 'Only a draft or an unconfirmed expense can be deleted. Withdraw submitted expenses instead.');
-    }
-    const discard = current.status === 'NEEDS_CONFIRMATION';
-    await prisma.$transaction(async (tx) => {
-      const r = await tx.expense.deleteMany({ where: { id: current.id, organizationId: orgId, status: current.status } });
-      if (!r.count) throw new HttpError(409, 'This expense changed. Reload and try again.');
-      await audit(tx, {
-        orgId,
-        actorId: req.ctx.memberId,
-        action: discard ? 'expense.discarded' : 'expense.deleted',
-        entityType: 'Expense',
-        entityId: current.id,
-        before: snapshot(current),
-        ip: clientIp(req),
-      });
-    });
+    await discardExpense(actorOf(req), current);
     res.status(204).end();
   }),
 );

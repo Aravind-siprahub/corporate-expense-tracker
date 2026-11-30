@@ -2,19 +2,12 @@ import { Router, type Request, type RequestHandler } from 'express';
 import multer from 'multer';
 import rateLimit from 'express-rate-limit';
 import prisma from '@repo/db';
-import type { Prisma } from '@repo/db';
 import { ReceiptExtractionResultSchema, type ReceiptExtractionResult } from '@repo/validators';
 import { HttpError, requireOrg, wrap } from '../../lib';
-import { audit, clientIp } from '../../audit';
+import { clientIp } from '../../audit';
 import { visibleMemberIds } from '../../rbac';
-import {
-  makeStorageKey,
-  RECEIPT_MAX_BYTES,
-  storage,
-  verifyReceiptBuffer,
-  type AllowedReceiptMime,
-} from '../../storage';
-import { getExtractor } from '../../ai/extractor';
+import { RECEIPT_MAX_BYTES, storage } from '../../storage';
+import { runExtractionForReceipt, storeReceipt } from '../../receiptService';
 
 export const receipts = Router();
 
@@ -83,92 +76,6 @@ export async function loadVisibleReceipt(req: Request, id: string) {
   return r;
 }
 
-/**
- * Runs AI extraction on a stored receipt buffer.
- * Failure handling: timeout, API error, or invalid JSON NEVER loses the upload.
- * Marks extractionStatus = FAILED and logs the failure without receipt contents or personal data.
- */
-async function runExtractionForReceipt(
-  receipt: { id: string; organizationId: string; mimeType: string; storageKey: string },
-  buf: Buffer,
-  filename?: string,
-  actorId?: string | null,
-  ip?: string | null,
-) {
-  const extractor = getExtractor();
-  const [org, activeAccounts] = await Promise.all([
-    prisma.organization.findUniqueOrThrow({
-      where: { id: receipt.organizationId },
-      select: { timezone: true },
-    }),
-    prisma.glAccount.findMany({
-      where: { organizationId: receipt.organizationId, active: true },
-      select: { code: true, name: true, description: true },
-      orderBy: { code: 'asc' },
-    }),
-  ]);
-
-  try {
-    const result = await extractor.extractReceipt({
-      buffer: buf,
-      mimeType: receipt.mimeType as AllowedReceiptMime,
-      filename,
-      accounts: activeAccounts,
-      timezone: org.timezone,
-    });
-
-    const updated = await prisma.$transaction(async (tx) => {
-      const row = await tx.receipt.update({
-        where: { id: receipt.id },
-        data: {
-          extractionStatus: 'DONE',
-          extractedJson: result as unknown as Prisma.InputJsonValue,
-          extractionModel: extractor.modelName,
-        },
-      });
-      await audit(tx, {
-        orgId: receipt.organizationId,
-        actorId: actorId ?? null,
-        action: 'receipt.extracted',
-        entityType: 'Receipt',
-        entityId: receipt.id,
-        after: {
-          status: 'DONE',
-          model: extractor.modelName,
-          overallConfidence: result.overallConfidence,
-          flags: result.flags,
-        },
-        ip: ip ?? null,
-      });
-      return row;
-    });
-    return updated;
-  } catch (err) {
-    const reason = err instanceof Error ? err.name || 'ExtractionError' : 'UnknownError';
-    console.warn(`[ai] extraction failed for receipt=${receipt.id} model=${extractor.modelName} reason=${reason}`);
-    const updated = await prisma.$transaction(async (tx) => {
-      const row = await tx.receipt.update({
-        where: { id: receipt.id },
-        data: {
-          extractionStatus: 'FAILED',
-          extractionModel: extractor.modelName,
-        },
-      });
-      await audit(tx, {
-        orgId: receipt.organizationId,
-        actorId: actorId ?? null,
-        action: 'receipt.extraction_failed',
-        entityType: 'Receipt',
-        entityId: receipt.id,
-        after: { status: 'FAILED', model: extractor.modelName, reason },
-        ip: ip ?? null,
-      });
-      return row;
-    });
-    return updated;
-  }
-}
-
 // ── POST /corp/receipts (multipart upload) ──────────────────────────────────
 receipts.post(
   '/corp/receipts',
@@ -181,42 +88,9 @@ receipts.post(
       throw new HttpError(400, 'Attach a receipt image (JPEG, PNG, WebP) or PDF file in the "file" field');
     }
 
-    const verified = verifyReceiptBuffer(file.buffer);
-    const orgId = req.ctx.orgId!;
     const uploaderId = req.ctx.memberId!;
-    const storageKey = makeStorageKey(orgId, verified.ext);
-
-    await storage.put(storageKey, file.buffer);
-
-    const created = await prisma.$transaction(async (tx) => {
-      const r = await tx.receipt.create({
-        data: {
-          organizationId: orgId,
-          uploaderId,
-          storageKey,
-          mimeType: verified.mimeType,
-          sizeBytes: verified.sizeBytes,
-          sha256: verified.sha256,
-          pageCount: verified.pageCount,
-          extractionStatus: 'PENDING',
-        },
-      });
-      await audit(tx, {
-        orgId,
-        actorId: uploaderId,
-        action: 'receipt.uploaded',
-        entityType: 'Receipt',
-        entityId: r.id,
-        after: {
-          mimeType: r.mimeType,
-          sizeBytes: r.sizeBytes,
-          sha256: r.sha256,
-          pageCount: r.pageCount,
-        },
-        ip: clientIp(req),
-      });
-      return r;
-    });
+    const actor = { orgId: req.ctx.orgId!, memberId: uploaderId, userId: req.ctx.userId, role: req.ctx.role!, ip: clientIp(req) };
+    const created = await storeReceipt(actor, file.buffer);
 
     const processed = await runExtractionForReceipt(
       created,

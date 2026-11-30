@@ -49,7 +49,9 @@ const norm = (v: unknown): string | number | null => {
  */
 export function computeCorrections(aiExtracted: unknown, final: FinalValues): Corrections | null {
   if (!aiExtracted || typeof aiExtracted !== 'object') return null;
-  const ai = aiExtracted as { fields?: Record<string, unknown>; suggestedAccount?: { code?: string } | null };
+  const ai = aiExtracted as { source?: string; fields?: Record<string, unknown>; suggestedAccount?: { code?: string } | null };
+  // A typed message is not a receipt reading, so it is left out of the receipt-accuracy numbers.
+  if (ai.source === 'text') return null;
   const fields = ai.fields;
   if (!fields || typeof fields !== 'object') return null;
 

@@ -15,6 +15,9 @@ import { accounts } from './routes/corp/accounts';
 import { policies } from './routes/corp/policies';
 import { approvals } from './routes/corp/approvals';
 import { aiStats } from './routes/corp/aiStats';
+import { channels } from './routes/corp/channels';
+import { dev } from './routes/dev';
+import { startWorker } from './pipeline/worker';
 import { receipts } from './routes/corp/receipts';
 
 // Exported so the automated tests can start the app on a random port.
@@ -79,7 +82,7 @@ app.get('/', (_req, res) => {
   res.json({ ok: true, service: 'corporate-expense-tracker-api', commit: process.env.RENDER_GIT_COMMIT?.slice(0, 7) ?? null });
 });
 
-app.use(auth, organization, employees, expenses, accounts, policies, approvals, receipts, aiStats);
+app.use(auth, organization, employees, expenses, accounts, policies, approvals, receipts, aiStats, channels, dev);
 
 app.use((_req, _res, next) => next(new HttpError(404, 'Not found')));
 
@@ -104,4 +107,6 @@ app.use(onError);
 // Only start listening when run directly (not when the tests import the app).
 if (require.main === module) {
   app.listen(PORT, () => console.log(`API listening on port ${PORT}`));
+  // One process works through the queue of chat messages. (A single worker keeps each person's messages in order.)
+  startWorker();
 }

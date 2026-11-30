@@ -1,0 +1,62 @@
+import { Router } from 'express';
+import prisma from '@repo/db';
+import { z } from 'zod';
+import { HttpError, parse, requireOrg, wrap } from '../../lib';
+import { audit, clientIp } from '../../audit';
+import { createLinkCode } from '../../channels/linking';
+import { mask } from '../../channels/linking';
+import { simulatorEnabled } from '../../channels/types';
+
+export const channels = Router();
+
+const LinkSchema = z.object({ channel: z.enum(['WHATSAPP', 'SLACK', 'EMAIL', 'CONSOLE']) }).strict();
+
+// The messaging accounts linked to me. Only the last 4 characters of an id are ever shown.
+channels.get(
+  '/corp/channels',
+  requireOrg,
+  wrap(async (req, res) => {
+    const rows = await prisma.channelIdentity.findMany({
+      where: { organizationId: req.ctx.orgId, memberId: req.ctx.memberId },
+      orderBy: { createdAt: 'asc' },
+    });
+    res.json(rows.map((r) => ({ id: r.id, channel: r.channel, account: mask(r.externalId), verifiedAt: r.verifiedAt })));
+  }),
+);
+
+// Step 1 of linking: get a one-time code, then send it from the phone or Slack account to link. Shown once.
+channels.post(
+  '/corp/channels/link-code',
+  requireOrg,
+  wrap(async (req, res) => {
+    const { channel } = parse<{ channel: 'WHATSAPP' | 'SLACK' | 'EMAIL' | 'CONSOLE' }>(LinkSchema, req.body);
+    if (channel === 'CONSOLE' && !simulatorEnabled()) throw new HttpError(400, 'That channel is not available');
+    const { code, expiresAt } = await createLinkCode({ orgId: req.ctx.orgId!, memberId: req.ctx.memberId!, channel });
+    res.status(201).json({ code, expiresAt });
+  }),
+);
+
+// Unlink one of my accounts. It stops working at once and can be linked to someone else afterwards.
+channels.delete(
+  '/corp/channels/:id',
+  requireOrg,
+  wrap(async (req, res) => {
+    const orgId = req.ctx.orgId!;
+    await prisma.$transaction(async (tx) => {
+      const row = await tx.channelIdentity.findFirst({ where: { id: req.params.id, organizationId: orgId, memberId: req.ctx.memberId! } });
+      if (!row) throw new HttpError(404, 'Linked account not found');
+      await tx.channelIdentity.delete({ where: { id: row.id } });
+      await tx.conversationState.deleteMany({ where: { memberId: row.memberId, channel: row.channel } });
+      await audit(tx, {
+        orgId,
+        actorId: req.ctx.memberId,
+        action: 'channel.unlinked',
+        entityType: 'ChannelIdentity',
+        entityId: row.id,
+        before: { channel: row.channel, masked: mask(row.externalId) },
+        ip: clientIp(req),
+      });
+    });
+    res.status(204).end();
+  }),
+);
