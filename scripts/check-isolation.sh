@@ -24,6 +24,7 @@ done
 while IFS= read -r f; do
   case "$f" in
     ./.env) ;;
+    */.env.local) ;; # git-ignored local overrides
     *.example) ;;
     *) echo "WARN: unexpected env file $f"; fail=1 ;;
   esac

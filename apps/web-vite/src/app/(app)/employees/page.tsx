@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { Navigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Copy, Mail, UserPlus, Users, X } from 'lucide-react';
 import { api } from '../../_lib/api';
@@ -23,7 +24,15 @@ interface Invite {
 
 const ROLES: Role[] = ['EMPLOYEE', 'MANAGER', 'FINANCE_ADMIN'];
 
-export default function People() {
+/** Employees have no People screen: send them home (the server also refuses the data). */
+export default function PeopleGate() {
+  const me = useMe();
+  if (me.isLoading) return <Loading />;
+  if (me.data?.organization?.role === 'EMPLOYEE') return <Navigate to="/dashboard" replace />;
+  return <People />;
+}
+
+function People() {
   const qc = useQueryClient();
   const me = useMe();
   const isFinance = me.data?.organization?.role === 'FINANCE_ADMIN';

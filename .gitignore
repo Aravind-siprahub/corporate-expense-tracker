@@ -66,3 +66,6 @@ Thumbs.db
 *.swo
 .neon
 
+
+# Local dev files (dummy account passwords etc.)
+.local/
