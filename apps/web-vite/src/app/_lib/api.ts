@@ -155,3 +155,63 @@ export async function api<T = unknown>(
   if (!res.ok) throw new ApiError(res.status, data?.message ?? 'Request failed', data);
   return data as T;
 }
+
+/** Uploads a multipart FormData payload (e.g. receipt image/PDF) with the current auth token. */
+export async function apiUpload<T = unknown>(path: string, formData: FormData): Promise<T> {
+  const token = getToken();
+  const baseUrl = getApiUrl();
+  let res: Response;
+  try {
+    res = await fetchWithRetry(
+      baseUrl + path,
+      {
+        method: 'POST',
+        headers: {
+          ...(token ? { authorization: `Bearer ${token}` } : {}),
+        },
+        body: formData,
+      },
+      false,
+    );
+  } catch {
+    throw new ApiError(0, 'Connecting to your account took longer than expected. Please wait a moment and try again.');
+  }
+
+  const refreshedToken = res.headers.get('x-refresh-token');
+  if (refreshedToken) setToken(refreshedToken);
+
+  const data = await res.json().catch(() => null);
+  if (res.status === 401 && token) {
+    setToken(null);
+    if (typeof window !== 'undefined') window.location.href = '/login?expired=1';
+  }
+  if (!res.ok) throw new ApiError(res.status, data?.message ?? 'Upload failed', data);
+  return data as T;
+}
+
+/** Downloads an authenticated private file (such as a receipt image or PDF) as a Blob. */
+export async function apiBlob(path: string): Promise<Blob> {
+  const token = getToken();
+  const baseUrl = getApiUrl();
+  const res = await fetchWithRetry(
+    baseUrl + path,
+    {
+      method: 'GET',
+      headers: {
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+      },
+    },
+    true,
+  );
+  const refreshedToken = res.headers.get('x-refresh-token');
+  if (refreshedToken) setToken(refreshedToken);
+  if (res.status === 401 && token) {
+    setToken(null);
+    if (typeof window !== 'undefined') window.location.href = '/login?expired=1';
+  }
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    throw new ApiError(res.status, data?.message ?? 'Could not load file', data);
+  }
+  return res.blob();
+}

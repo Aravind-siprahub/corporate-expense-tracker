@@ -2,8 +2,10 @@ import { Router, type Request } from 'express';
 import prisma from '@repo/db';
 import type { Prisma } from '@repo/db';
 import {
+  CreateExpenseFromReceiptSchema,
   CreateExpenseInputSchema,
   ExpenseListQuerySchema,
+  ReceiptExtractionResultSchema,
   UpdateExpenseInputSchema,
   taxProblem,
 } from '@repo/validators';
@@ -21,6 +23,19 @@ export const expenses = Router();
 const include = {
   submitter: { include: { user: { select: { name: true, email: true } } } },
   glAccount: { select: { id: true, code: true, name: true, active: true } },
+  receipts: {
+    select: {
+      id: true,
+      mimeType: true,
+      sizeBytes: true,
+      sha256: true,
+      pageCount: true,
+      extractionStatus: true,
+      extractionModel: true,
+      createdAt: true,
+    },
+    orderBy: { createdAt: 'asc' },
+  },
 } as const;
 type Row = Prisma.ExpenseGetPayload<{ include: typeof include }>;
 
@@ -65,6 +80,10 @@ const view = (e: Row) => ({
   taxIgstMinor: e.taxIgstMinor,
   taxTotalMinor: e.taxTotalMinor,
   sourceChannel: e.sourceChannel,
+  aiConfidence: e.aiConfidence,
+  fieldConfidence: e.fieldConfidence,
+  aiExtractedJson: e.aiExtractedJson,
+  receipts: e.receipts,
   submittedAt: e.submittedAt,
   createdAt: e.createdAt,
   updatedAt: e.updatedAt,
@@ -219,6 +238,146 @@ expenses.post(
       return e;
     });
     if (plan) void notifyRouted(orgId, created.id, plan, evaluation!.needsReview);
+    res.status(201).json(view(created));
+  }),
+);
+
+// ── Create NEEDS_CONFIRMATION expense from a receipt extraction ─────────────
+// Stores the AI-extracted values separately from what the employee enters or later corrects (for accuracy measurement).
+// Never submits and never triggers policy/approval routing — the employee confirms first.
+expenses.post(
+  '/corp/expenses/from-receipt',
+  requireOrg,
+  wrap(async (req, res) => {
+    const body = parse<ReturnType<typeof CreateExpenseFromReceiptSchema.parse>>(
+      CreateExpenseFromReceiptSchema,
+      req.body,
+    );
+    const orgId = req.ctx.orgId!;
+    const memberId = req.ctx.memberId!;
+
+    const receipt = await prisma.receipt.findFirst({
+      where: { id: body.receiptId, organizationId: orgId },
+    });
+    if (!receipt) throw new HttpError(404, 'Receipt not found');
+    if (receipt.uploaderId !== memberId) {
+      throw new HttpError(403, 'Only the person who uploaded this receipt can create an expense from it');
+    }
+    if (receipt.expenseId) {
+      throw new HttpError(409, 'This receipt is already linked to an expense');
+    }
+
+    const parsedExtraction = receipt.extractedJson
+      ? ReceiptExtractionResultSchema.safeParse(receipt.extractedJson)
+      : null;
+    const ext = parsedExtraction?.success ? parsedExtraction.data : null;
+
+    // Resolve suggested account ID if caller didn't explicitly override glAccountId
+    let glAccountId: string | null = body.glAccountId !== undefined ? body.glAccountId : null;
+    if (body.glAccountId === undefined && ext?.suggestedAccount?.code) {
+      const acc = await prisma.glAccount.findFirst({
+        where: { organizationId: orgId, code: ext.suggestedAccount.code, active: true },
+        select: { id: true },
+      });
+      glAccountId = acc?.id ?? null;
+    }
+    if (glAccountId) await assertAccountUsable(orgId, glAccountId);
+
+    const org = await prisma.organization.findUniqueOrThrow({
+      where: { id: orgId },
+      select: { timezone: true },
+    });
+    const today = todayIn(org.timezone);
+
+    const merchant = (body.merchant ?? ext?.fields.merchant ?? 'Receipt expense').trim().slice(0, 120);
+    if (merchant.length < 2) throw new HttpError(400, 'merchant: Enter the merchant');
+
+    const expenseDate = body.expenseDate ?? ext?.fields.expenseDate ?? today;
+    if (expenseDate > today) throw new HttpError(400, 'The expense date cannot be in the future');
+
+    const amountMinor = body.amountMinor ?? ext?.fields.amountMinor ?? null;
+    if (amountMinor == null || amountMinor <= 0 || amountMinor > 2_000_000_000) {
+      throw new HttpError(400, 'amountMinor: Enter an amount greater than zero');
+    }
+
+    const paymentMethod = body.paymentMethod ?? 'UPI';
+    const businessPurpose = (body.businessPurpose ?? `Receipt from ${merchant}`).trim().slice(0, 300);
+    if (businessPurpose.length < 3) throw new HttpError(400, 'businessPurpose: Enter the business purpose');
+
+    const supplierGstin =
+      body.supplierGstin !== undefined ? body.supplierGstin : (ext?.fields.supplierGstin ?? null);
+    const invoiceNumber =
+      body.invoiceNumber !== undefined ? body.invoiceNumber : (ext?.fields.invoiceNumber ?? null);
+    const taxCgstMinor =
+      body.taxCgstMinor !== undefined ? body.taxCgstMinor : (ext?.fields.taxCgstMinor ?? null);
+    const taxSgstMinor =
+      body.taxSgstMinor !== undefined ? body.taxSgstMinor : (ext?.fields.taxSgstMinor ?? null);
+    const taxIgstMinor =
+      body.taxIgstMinor !== undefined ? body.taxIgstMinor : (ext?.fields.taxIgstMinor ?? null);
+    const taxTotalMinor =
+      body.taxTotalMinor !== undefined ? body.taxTotalMinor : (ext?.fields.taxTotalMinor ?? null);
+
+    const problem = taxProblem({
+      amountMinor,
+      taxCgstMinor,
+      taxSgstMinor,
+      taxIgstMinor,
+      taxTotalMinor,
+    });
+    if (problem) throw new HttpError(400, problem);
+
+    // Keep the original AI values separate from what the employee enters or later edits
+    const aiSnapshot = ext
+      ? {
+          model: receipt.extractionModel,
+          fields: ext.fields,
+          suggestedAccount: ext.suggestedAccount,
+          flags: ext.flags,
+        }
+      : null;
+
+    const created = await prisma.$transaction(async (tx) => {
+      const e = await tx.expense.create({
+        data: {
+          organizationId: orgId,
+          submitterId: memberId,
+          merchant,
+          expenseDate: toDate(expenseDate),
+          amountMinor,
+          paymentMethod,
+          glAccountId,
+          businessPurpose,
+          projectRef: body.projectRef ?? null,
+          supplierGstin,
+          invoiceNumber,
+          taxCgstMinor,
+          taxSgstMinor,
+          taxIgstMinor,
+          taxTotalMinor,
+          sourceChannel: 'APP',
+          status: 'NEEDS_CONFIRMATION',
+          aiConfidence: ext?.overallConfidence ?? null,
+          fieldConfidence: (ext?.fieldConfidence ?? undefined) as Prisma.InputJsonValue | undefined,
+          aiExtractedJson: (aiSnapshot ?? undefined) as Prisma.InputJsonValue | undefined,
+        },
+      });
+      await tx.receipt.update({
+        where: { id: receipt.id },
+        data: { expenseId: e.id },
+      });
+      const full = await tx.expense.findUniqueOrThrow({ where: { id: e.id }, include });
+      await audit(tx, {
+        orgId,
+        actorId: memberId,
+        action: 'expense.created_from_receipt',
+        entityType: 'Expense',
+        entityId: e.id,
+        after: { ...snapshot(full), receiptId: receipt.id },
+        ip: clientIp(req),
+      });
+      return full;
+    });
+
     res.status(201).json(view(created));
   }),
 );

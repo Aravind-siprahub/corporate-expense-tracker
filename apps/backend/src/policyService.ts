@@ -51,8 +51,8 @@ export interface ExpenseInput {
 
 /**
  * Checks one expense against the organisation's rules. `submitterId` is the person whose other expenses count
- * (daily totals, duplicates). `excludeExpenseId` leaves the expense itself out of "others".
- * Receipts cannot be attached yet, so the receipt count is 0 until that feature exists.
+ * (daily totals, duplicates). `excludeExpenseId` leaves the expense itself out of "others" and counts any receipts
+ * attached to that expense when `receiptCount` is not explicitly provided.
  */
 export async function checkExpense(
   db: Db,
@@ -62,6 +62,15 @@ export async function checkExpense(
 ): Promise<Evaluation> {
   const rules = await loadRules(db, organizationId, opts.onlyRuleId);
   if (rules.length === 0) return { violations: [], thresholds: [], blocked: false, needsReview: false };
+
+  let receiptCount = opts.receiptCount;
+  if (receiptCount === undefined) {
+    if (opts.excludeExpenseId) {
+      receiptCount = await db.receipt.count({ where: { organizationId, expenseId: opts.excludeExpenseId } });
+    } else {
+      receiptCount = 0;
+    }
+  }
 
   const parents = await accountParents(db, organizationId);
   let others: ExpenseFacts['others'] = [];
@@ -92,7 +101,7 @@ export async function checkExpense(
     expenseDate: e.expenseDate,
     merchant: e.merchant,
     supplierGstin: e.supplierGstin,
-    receiptCount: opts.receiptCount ?? 0,
+    receiptCount,
     accountChain: chainOf(parents, e.glAccountId),
     others,
   });

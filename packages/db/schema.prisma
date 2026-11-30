@@ -1,7 +1,7 @@
 // Corporate Expense Tracker schema (see Corporate_Expense_Tracker_PRD.md).
 // Money is stored as integer minor units (paise) so totals never drift.
 // Phase 3+4: users, organisations, members with roles and a manager hierarchy, invites, audit log.
-// Phase 5: expenses. Phase 6: chart of accounts. Phase 7: expense policies. Phase 8: approvals.
+// Phase 5: expenses. Phase 6: chart of accounts. Phase 7: expense policies. Phase 8: approvals. Phase 9: receipts & AI.
 
 generator client {
   provider = "prisma-client-js"
@@ -80,6 +80,12 @@ enum ExpenseChannel {
   EMAIL
 }
 
+enum ExtractionStatus {
+  PENDING
+  DONE
+  FAILED
+}
+
 model User {
   id           String          @id @default(cuid())
   email        String          @unique
@@ -122,6 +128,7 @@ model Organization {
   accounts        GlAccount[]
   policies        Policy[]
   violations      PolicyViolation[]
+  receipts        Receipt[]
 }
 
 // A user's place in one organisation: role, and who their manager is.
@@ -141,6 +148,7 @@ model OrgMember {
   reports        OrgMember[]  @relation("Reports")
   expenses       Expense[]    @relation("ExpenseSubmitter")
   assignedExpenses Expense[]  @relation("ExpenseApprover")
+  uploadedReceipts Receipt[]  @relation("ReceiptUploader")
 
   @@unique([organizationId, userId])
   @@index([organizationId, managerId])
@@ -211,6 +219,10 @@ model Expense {
   sourceChannel    ExpenseChannel @default(APP)
   sourceMessageId  String?
   status           ExpenseStatus  @default(DRAFT)
+  // AI extraction metadata kept separately from what the employee later corrects (for accuracy measurement).
+  aiConfidence     Float?
+  fieldConfidence  Json?
+  aiExtractedJson  Json?
   submittedAt      DateTime?
   createdAt        DateTime       @default(now())
   updatedAt        DateTime       @updatedAt
@@ -221,6 +233,7 @@ model Expense {
   approver         OrgMember?     @relation("ExpenseApprover", fields: [approverId], references: [id], onDelete: NoAction)
   glAccount        GlAccount?     @relation(fields: [glAccountId], references: [id], onDelete: NoAction)
   violations       PolicyViolation[]
+  receipts         Receipt[]
 
   @@unique([organizationId, sourceChannel, sourceMessageId])
   @@index([organizationId, status])
@@ -311,4 +324,28 @@ model Approval {
 
   @@index([organizationId, expenseId])
   @@index([organizationId, approverId, decidedAt])
+}
+
+// A receipt image or PDF uploaded by a member. Stored privately (never a public URL) and optionally extracted by AI.
+model Receipt {
+  id               String           @id @default(cuid())
+  organizationId   String
+  expenseId        String?
+  uploaderId       String
+  storageKey       String
+  mimeType         String
+  sizeBytes        Int
+  sha256           String
+  pageCount        Int              @default(1)
+  extractionStatus ExtractionStatus @default(PENDING)
+  extractedJson    Json?
+  extractionModel  String?
+  createdAt        DateTime         @default(now())
+  organization     Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  expense          Expense?         @relation(fields: [expenseId], references: [id], onDelete: SetNull)
+  uploader         OrgMember        @relation("ReceiptUploader", fields: [uploaderId], references: [id], onDelete: NoAction)
+
+  @@index([organizationId, sha256])
+  @@index([organizationId, expenseId])
+  @@index([organizationId, uploaderId])
 }

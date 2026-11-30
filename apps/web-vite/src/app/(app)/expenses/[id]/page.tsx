@@ -1,7 +1,7 @@
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, CircleHelp, Gavel, History, Pencil, Receipt, Send, ShieldCheck, Trash2, Undo2, XCircle } from 'lucide-react';
+import { CheckCircle2, CircleHelp, Gavel, History, Paperclip, Pencil, Receipt, Send, ShieldCheck, Trash2, Undo2, XCircle } from 'lucide-react';
 import { api, ApiError } from '../../../_lib/api';
 import { dayLabel, inr } from '../../../_lib/format';
 import {
@@ -13,6 +13,7 @@ import {
   type ExpenseDetail,
 } from '../../../_lib/expense';
 import { ViolationList } from '../../../_components/Violations';
+import { ReceiptPreview } from '../../../_components/ReceiptPreview';
 import { Loading, Notice, PageHeader, Panel, btn, btnGhost, input, useMe } from '../../../_components/Shell';
 
 const Row = ({ label, children }: { label: string; children: React.ReactNode }) => (
@@ -125,9 +126,9 @@ export default function ExpenseDetailPage() {
 
       {mine && (
         <div className="mb-5 flex flex-wrap gap-3">
-          {(e.status === 'DRAFT' || e.status === 'NEEDS_CLARIFICATION') && (
+          {(e.status === 'DRAFT' || e.status === 'NEEDS_CONFIRMATION' || e.status === 'NEEDS_CLARIFICATION') && (
             <button className={btn} disabled={submit.isPending} onClick={() => submit.mutate()}>
-              <Send size={16} /> Submit for approval
+              <Send size={16} /> {e.status === 'NEEDS_CONFIRMATION' ? 'Confirm and submit for approval' : 'Submit for approval'}
             </button>
           )}
           {EDITABLE.includes(e.status) && (
@@ -199,6 +200,22 @@ export default function ExpenseDetailPage() {
             <Row label="Source">{e.sourceChannel === 'APP' ? 'App' : e.sourceChannel}</Row>
           </dl>
         </Panel>
+
+        {(e.receipts?.length ?? 0) > 0 && (
+          <Panel title="Receipt" icon={Paperclip} tone="slate" className="lg:col-span-2">
+            <div className="space-y-4">
+              {e.receipts!.map((r) => (
+                <div key={r.id} className="space-y-2">
+                  <ReceiptPreview receiptId={r.id} mimeType={r.mimeType} />
+                  <div className="text-xs text-slate-500">
+                    {r.mimeType} · {(r.sizeBytes / 1024).toFixed(1)} KB
+                    {r.pageCount > 1 ? ` · ${r.pageCount} pages` : ''}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </Panel>
+        )}
 
         {e.approvals.length > 0 && (
           <Panel title="Decisions" icon={Gavel} tone="blue" className="lg:col-span-5">

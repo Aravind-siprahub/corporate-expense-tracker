@@ -306,6 +306,106 @@ export const ApprovalQueueQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(25),
 });
 
+// ── Receipts and AI extraction (Phase 9) ──
+const confidence = z.number().min(0).max(1);
+
+export const ReceiptExtractedFieldsSchema = z
+  .object({
+    merchant: z.string().trim().min(1).max(120).nullable(),
+    expenseDate: day.nullable(),
+    amountMinor: z.number().int().nullable(),
+    currency: z.string().trim().toUpperCase().length(3).default('INR'),
+    supplierGstin: z.string().trim().toUpperCase().max(20).nullable(),
+    invoiceNumber: z.string().trim().min(1).max(60).nullable(),
+    taxCgstMinor: z.number().int().min(0).max(2_000_000_000).nullable(),
+    taxSgstMinor: z.number().int().min(0).max(2_000_000_000).nullable(),
+    taxIgstMinor: z.number().int().min(0).max(2_000_000_000).nullable(),
+    taxTotalMinor: z.number().int().min(0).max(2_000_000_000).nullable(),
+  })
+  .strict();
+export type ReceiptExtractedFields = z.infer<typeof ReceiptExtractedFieldsSchema>;
+
+export const ReceiptFieldConfidenceSchema = z
+  .object({
+    merchant: confidence,
+    expenseDate: confidence,
+    amountMinor: confidence,
+    currency: confidence,
+    supplierGstin: confidence,
+    invoiceNumber: confidence,
+    taxCgstMinor: confidence,
+    taxSgstMinor: confidence,
+    taxIgstMinor: confidence,
+    taxTotalMinor: confidence,
+  })
+  .strict();
+export type ReceiptFieldConfidence = z.infer<typeof ReceiptFieldConfidenceSchema>;
+
+export const SuggestedAccountSchema = z
+  .object({
+    code: z.string().trim().min(1).max(40),
+    reason: z.string().trim().min(1).max(240),
+    confidence,
+  })
+  .strict();
+export type SuggestedAccount = z.infer<typeof SuggestedAccountSchema>;
+
+export const ReceiptExtractionResultSchema = z
+  .object({
+    fields: ReceiptExtractedFieldsSchema,
+    fieldConfidence: ReceiptFieldConfidenceSchema,
+    overallConfidence: confidence,
+    suggestedAccount: SuggestedAccountSchema.nullable(),
+    flags: z.array(z.string().trim().min(1).max(120)).max(20).default([]),
+    usage: z
+      .object({
+        inputTokens: z.number().int().min(0),
+        outputTokens: z.number().int().min(0),
+      })
+      .optional(),
+  })
+  .strict();
+export type ReceiptExtractionResult = z.infer<typeof ReceiptExtractionResultSchema>;
+
+export const ParsedExpenseTextSchema = z
+  .object({
+    amountMinor: z.number().int().positive().max(2_000_000_000).nullable(),
+    currency: z.string().trim().toUpperCase().length(3).default('INR'),
+    businessPurpose: z.string().trim().min(1).max(300).nullable(),
+    categoryHint: z.string().trim().min(1).max(120).nullable(),
+    merchant: z.string().trim().min(1).max(120).nullable(),
+    expenseDate: day,
+    suggestedAccount: SuggestedAccountSchema.nullable(),
+    confidence,
+    flags: z.array(z.string().trim().min(1).max(120)).max(20).default([]),
+  })
+  .strict();
+export type ParsedExpenseText = z.infer<typeof ParsedExpenseTextSchema>;
+
+export const CreateExpenseFromReceiptSchema = z
+  .object({
+    receiptId: z.string().trim().min(1).max(64),
+    merchant: z.string().trim().min(2, 'Enter the merchant').max(120).optional(),
+    expenseDate: day.optional(),
+    amountMinor: paise.optional(),
+    paymentMethod: CorpPaymentMethodSchema.optional(),
+    glAccountId: z.string().min(1).max(64).nullable().optional(),
+    businessPurpose: z.string().trim().min(3, 'Enter the business purpose').max(300).optional(),
+    projectRef: z.string().trim().min(1).max(80).nullable().optional(),
+    supplierGstin: GstinSchema.nullable().optional(),
+    invoiceNumber: z.string().trim().min(1).max(60).nullable().optional(),
+    taxCgstMinor: taxMinor,
+    taxSgstMinor: taxMinor,
+    taxIgstMinor: taxMinor,
+    taxTotalMinor: taxMinor,
+  })
+  .strict()
+  .superRefine((v, ctx) => {
+    const m = taxProblem(v);
+    if (m) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['taxTotalMinor'], message: m });
+  });
+export type CreateExpenseFromReceiptInput = z.infer<typeof CreateExpenseFromReceiptSchema>;
+
 // Join an organisation with EITHER the verification code (typed by the person) OR the long token from the email link.
 export const AcceptInviteSchema = z
   .object({

@@ -38,6 +38,17 @@ export const PAYMENT_LABEL: Record<string, string> = {
   OTHER: 'Other',
 };
 
+export interface ReceiptSummary {
+  id: string;
+  mimeType: string;
+  sizeBytes: number;
+  sha256: string;
+  pageCount: number;
+  extractionStatus: 'PENDING' | 'DONE' | 'FAILED';
+  extractionModel: string | null;
+  createdAt: string;
+}
+
 export interface ExpenseRow {
   id: string;
   status: ExpenseStatus;
@@ -57,6 +68,9 @@ export interface ExpenseRow {
   taxIgstMinor: number | null;
   taxTotalMinor: number | null;
   sourceChannel: string;
+  aiConfidence?: number | null;
+  fieldConfidence?: Record<string, number> | null;
+  receipts?: ReceiptSummary[];
   submittedAt: string | null;
   createdAt: string;
   submitter: { id: string; name: string; email: string };
@@ -83,6 +97,7 @@ export const EDITABLE: ExpenseStatus[] = ['DRAFT', 'NEEDS_CONFIRMATION', 'PENDIN
 
 export const ACTION_LABEL: Record<string, string> = {
   'expense.created': 'Created',
+  'expense.created_from_receipt': 'Created from scanned receipt',
   'expense.updated': 'Edited',
   'expense.submitted': 'Submitted for approval',
   'expense.withdrawn': 'Withdrawn',

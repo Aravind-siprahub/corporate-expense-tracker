@@ -1,9 +1,9 @@
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { Building2 } from 'lucide-react';
+import { Building2, Camera } from 'lucide-react';
 import { api } from '../../_lib/api';
 import { ROLE_LABEL } from '../../_lib/types';
-import { Loading, Notice, PageHeader, Panel, btn, useMe } from '../../_components/Shell';
+import { Loading, Notice, PageHeader, Panel, btn, btnGhost, useMe } from '../../_components/Shell';
 
 interface Org {
   id: string;
@@ -24,7 +24,14 @@ export default function Home() {
   return (
     <>
       <PageHeader title={`Hello, ${me.data?.user.name ?? ''}`} subtitle={m ? ROLE_LABEL[m.role] : undefined}
-        action={<Link to="/expenses/new" className={btn}>Add expense</Link>}
+        action={
+          <div className="flex flex-wrap gap-2">
+            <Link to="/expenses/scan" className={btnGhost}>
+              <Camera size={16} /> Scan receipt
+            </Link>
+            <Link to="/expenses/new" className={btn}>Add expense</Link>
+          </div>
+        }
       />
       <Notice error={org.error} />
       {org.data && (

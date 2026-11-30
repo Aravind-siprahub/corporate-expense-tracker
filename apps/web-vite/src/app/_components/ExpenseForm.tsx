@@ -24,9 +24,23 @@ export interface ExpenseValues {
 const blankToNull = (v: string) => v.trim() || null;
 const taxText = (v: number | null | undefined) => (v == null ? '' : toRupeesText(v));
 
-/** Shared by "Add expense" and "Edit". onSave(values, submit) gets submit=true for "Submit for approval". */
+export const LOW_CONFIDENCE_THRESHOLD = 0.75;
+
+function ConfidenceBadge({ score }: { score: number | undefined }) {
+  if (score === undefined || score >= LOW_CONFIDENCE_THRESHOLD) return null;
+  const pct = Math.round(score * 100);
+  return (
+    <span className="ml-2 inline-flex items-center rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800 ring-1 ring-inset ring-amber-300">
+      Check ({pct}% sure)
+    </span>
+  );
+}
+
+/** Shared by "Add expense", "Scan receipt" and "Edit". onSave(values, submit) gets submit=true for primary button. */
 export function ExpenseForm({
   initial,
+  fieldConfidence,
+  suggestedAccountNote,
   busy,
   error,
   allowDraft = true,
@@ -34,7 +48,9 @@ export function ExpenseForm({
   onSave,
   onCancel,
 }: {
-  initial?: ExpenseRow;
+  initial?: Partial<ExpenseRow>;
+  fieldConfidence?: Record<string, number> | null;
+  suggestedAccountNote?: string | null;
   busy: boolean;
   error: unknown;
   allowDraft?: boolean;
@@ -44,7 +60,7 @@ export function ExpenseForm({
 }) {
   const [merchant, setMerchant] = useState(initial?.merchant ?? '');
   const [date, setDate] = useState(initial?.expenseDate ?? today());
-  const [amount, setAmount] = useState(initial ? toRupeesText(initial.amountMinor) : '');
+  const [amount, setAmount] = useState(initial?.amountMinor != null ? toRupeesText(initial.amountMinor) : '');
   const [method, setMethod] = useState(initial?.paymentMethod ?? 'UPI');
   const [accountId, setAccountId] = useState(initial?.glAccountId ?? '');
   const accounts = useQuery({
@@ -60,7 +76,19 @@ export function ExpenseForm({
   const [igst, setIgst] = useState(taxText(initial?.taxIgstMinor));
   const [total, setTotal] = useState(taxText(initial?.taxTotalMinor));
   const [localError, setLocalError] = useState<string | null>(null);
-  const hasGst = !!(initial && (initial.supplierGstin || initial.invoiceNumber || initial.taxTotalMinor != null));
+  const hasGst = !!(
+    initial &&
+    (initial.supplierGstin ||
+      initial.invoiceNumber ||
+      initial.taxTotalMinor != null ||
+      (fieldConfidence &&
+        (fieldConfidence.supplierGstin !== undefined && fieldConfidence.supplierGstin < LOW_CONFIDENCE_THRESHOLD)))
+  );
+
+  const isLow = (key: string) =>
+    fieldConfidence?.[key] !== undefined && fieldConfidence[key] < LOW_CONFIDENCE_THRESHOLD;
+  const fieldClass = (key: string) =>
+    isLow(key) ? `${input} !border-amber-400 !bg-amber-50/40` : input;
 
   const build = (): ExpenseValues | null => {
     const paise = toPaise(amount);
@@ -97,11 +125,14 @@ export function ExpenseForm({
     if (v) onSave(v, submit);
   };
 
-  const money = (value: string, set: (v: string) => void, label: string) => (
+  const money = (value: string, set: (v: string) => void, label: string, confKey: string) => (
     <div>
-      <Label>{label}</Label>
+      <Label>
+        {label}
+        <ConfidenceBadge score={fieldConfidence?.[confKey]} />
+      </Label>
       <input
-        className={input}
+        className={fieldClass(confKey)}
         inputMode="decimal"
         placeholder="0"
         value={value}
@@ -116,16 +147,25 @@ export function ExpenseForm({
       <Notice error={localError ? new Error(localError) : error} />
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="sm:col-span-2">
-          <Label>Merchant</Label>
-          <input className={input} value={merchant} onChange={(e) => setMerchant(e.target.value)} required minLength={2} maxLength={120} placeholder="e.g. Taxi Co" />
+          <Label>
+            Merchant
+            <ConfidenceBadge score={fieldConfidence?.merchant} />
+          </Label>
+          <input className={fieldClass('merchant')} value={merchant} onChange={(e) => setMerchant(e.target.value)} required minLength={2} maxLength={120} placeholder="e.g. Taxi Co" />
         </div>
         <div>
-          <Label>Amount (₹)</Label>
-          <input className={input} inputMode="decimal" value={amount} onChange={(e) => setAmount(formatAmountInput(e.target.value))} required placeholder="0" aria-label="Amount in rupees" />
+          <Label>
+            Amount (₹)
+            <ConfidenceBadge score={fieldConfidence?.amountMinor} />
+          </Label>
+          <input className={fieldClass('amountMinor')} inputMode="decimal" value={amount} onChange={(e) => setAmount(formatAmountInput(e.target.value))} required placeholder="0" aria-label="Amount in rupees" />
         </div>
         <div>
-          <Label>Date</Label>
-          <input className={input} type="date" value={date} max={today()} onChange={(e) => setDate(e.target.value)} required />
+          <Label>
+            Date
+            <ConfidenceBadge score={fieldConfidence?.expenseDate} />
+          </Label>
+          <input className={fieldClass('expenseDate')} type="date" value={date} max={today()} onChange={(e) => setDate(e.target.value)} required />
         </div>
         <div>
           <Label>Paid by</Label>
@@ -153,6 +193,9 @@ export function ExpenseForm({
                 </option>
               ))}
             </select>
+            {suggestedAccountNote && (
+              <p className="mt-1 text-xs text-primary-700">{suggestedAccountNote}</p>
+            )}
           </div>
         )}
         <div>
@@ -169,17 +212,23 @@ export function ExpenseForm({
         <summary className="cursor-pointer text-sm font-medium text-slate-700">GST details (optional)</summary>
         <div className="mt-4 grid gap-4 sm:grid-cols-2">
           <div>
-            <Label>Supplier GSTIN</Label>
-            <input className={`${input} font-mono uppercase`} value={gstin} onChange={(e) => setGstin(e.target.value.toUpperCase())} maxLength={15} placeholder="15 characters" />
+            <Label>
+              Supplier GSTIN
+              <ConfidenceBadge score={fieldConfidence?.supplierGstin} />
+            </Label>
+            <input className={`${fieldClass('supplierGstin')} font-mono uppercase`} value={gstin} onChange={(e) => setGstin(e.target.value.toUpperCase())} maxLength={15} placeholder="15 characters" />
           </div>
           <div>
-            <Label>Invoice number</Label>
-            <input className={input} value={invoice} onChange={(e) => setInvoice(e.target.value)} maxLength={60} />
+            <Label>
+              Invoice number
+              <ConfidenceBadge score={fieldConfidence?.invoiceNumber} />
+            </Label>
+            <input className={fieldClass('invoiceNumber')} value={invoice} onChange={(e) => setInvoice(e.target.value)} maxLength={60} />
           </div>
-          {money(cgst, setCgst, 'CGST (₹)')}
-          {money(sgst, setSgst, 'SGST (₹)')}
-          {money(igst, setIgst, 'IGST (₹)')}
-          {money(total, setTotal, 'Total tax (₹)')}
+          {money(cgst, setCgst, 'CGST (₹)', 'taxCgstMinor')}
+          {money(sgst, setSgst, 'SGST (₹)', 'taxSgstMinor')}
+          {money(igst, setIgst, 'IGST (₹)', 'taxIgstMinor')}
+          {money(total, setTotal, 'Total tax (₹)', 'taxTotalMinor')}
         </div>
         <p className="mt-3 text-xs text-slate-500">Use CGST and SGST for same-state purchases, or IGST for other-state purchases.</p>
       </details>

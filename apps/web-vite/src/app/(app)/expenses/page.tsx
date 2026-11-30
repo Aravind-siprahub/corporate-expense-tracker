@@ -1,11 +1,11 @@
 import { Link } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Plus, Receipt } from 'lucide-react';
+import { Plus, Receipt, Camera } from 'lucide-react';
 import { api } from '../../_lib/api';
 import { dayLabel, inr } from '../../_lib/format';
 import { STATUS_LABEL, badgeClass, type ExpenseRow, type ExpenseStatus } from '../../_lib/expense';
-import { EmptyState, Loading, Notice, PageHeader, Panel, btn, input, useMe } from '../../_components/Shell';
+import { EmptyState, Loading, Notice, PageHeader, Panel, btn, btnGhost, input, useMe } from '../../_components/Shell';
 
 interface Page {
   items: ExpenseRow[];
@@ -52,9 +52,14 @@ export default function Expenses() {
         title="Expenses"
         subtitle={scope === 'mine' || !showTeam ? 'Your expenses' : role === 'MANAGER' ? 'You and your team' : 'Everyone in the organisation'}
         action={
-          <Link to="/expenses/new" className={btn}>
-            <Plus size={16} /> Add expense
-          </Link>
+          <div className="flex flex-wrap gap-2">
+            <Link to="/expenses/scan" className={btnGhost}>
+              <Camera size={16} /> Scan receipt
+            </Link>
+            <Link to="/expenses/new" className={btn}>
+              <Plus size={16} /> Add expense
+            </Link>
+          </div>
         }
       />
       <div className="mb-4 flex flex-wrap items-center gap-3">
