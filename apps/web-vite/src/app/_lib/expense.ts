@@ -62,7 +62,19 @@ export interface ExpenseRow {
   submitter: { id: string; name: string; email: string };
 }
 
+export interface ApprovalRecord {
+  decision: 'APPROVED' | 'REJECTED' | 'NEEDS_CLARIFICATION';
+  tier: 'MANAGER' | 'FINANCE' | 'SYSTEM';
+  comment: string | null;
+  decidedAt: string;
+  decidedBy: string;
+}
+
 export interface ExpenseDetail extends ExpenseRow {
+  canDecide: boolean;
+  waitingFor: string | null;
+  noEligibleApprover: boolean;
+  approvals: ApprovalRecord[];
   policyCheck: { preview: boolean; blocked: boolean; violations: import('./policy').Violation[] };
   timeline: { at: string; action: string; actor: string; before: unknown; after: unknown }[];
 }
@@ -74,6 +86,11 @@ export const ACTION_LABEL: Record<string, string> = {
   'expense.updated': 'Edited',
   'expense.submitted': 'Submitted for approval',
   'expense.withdrawn': 'Withdrawn',
+  'expense.routed': 'Sent for approval',
+  'expense.approved': 'Approved',
+  'expense.rejected': 'Rejected',
+  'expense.clarification_requested': 'Question asked',
+  'expense.auto_approved': 'Approved automatically',
   'expense.deleted': 'Deleted',
 };
 

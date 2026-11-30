@@ -97,6 +97,7 @@ export const UpdateOrganizationSchema = z
     legalName: z.string().trim().min(2).max(160).nullable().optional(),
     gstin: GstinSchema.nullable().optional(),
     timezone: z.string().trim().min(3).max(60).optional(),
+    autoApproveEnabled: z.boolean().optional(),
   })
   .strict();
 
@@ -285,6 +286,25 @@ export const PreviewPolicySchema = z
     ruleId: z.string().min(1).max(64).optional(),
   })
   .strict();
+
+// ── Approvals ──
+export const DecisionSchema = z
+  .object({
+    decision: z.enum(['APPROVED', 'REJECTED', 'NEEDS_CLARIFICATION']),
+    comment: z.string().trim().max(500).optional(),
+  })
+  .strict()
+  .superRefine((v, ctx) => {
+    const need = v.decision !== 'APPROVED';
+    if (need && (v.comment ?? '').length < 3) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['comment'], message: 'Please write a short reason (at least 3 characters)' });
+    }
+  });
+export const ApprovalQueueQuerySchema = z.object({
+  view: z.enum(['pending', 'decided']).default('pending'),
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(25),
+});
 
 // Join an organisation with EITHER the verification code (typed by the person) OR the long token from the email link.
 export const AcceptInviteSchema = z

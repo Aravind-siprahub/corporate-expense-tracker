@@ -161,7 +161,7 @@ describe('manual expense submission', () => {
       assert.equal(w.body.status, 'WITHDRAWN');
       assert.equal((await t.call('POST', `/corp/expenses/${e.id}/withdraw`, emp.token)).status, 409);
       const d = await t.call('GET', `/corp/expenses/${e.id}`, emp.token);
-      assert.deepEqual(d.body.timeline.map((x: any) => x.action), ['expense.created', 'expense.submitted', 'expense.withdrawn']);
+      assert.deepEqual(d.body.timeline.map((x: any) => x.action), ['expense.created', 'expense.submitted', 'expense.routed', 'expense.withdrawn']);
       assert.equal(d.body.timeline[0].actor, 'Emp');
     });
     it('only drafts can be deleted', async () => {

@@ -1,7 +1,7 @@
 // Corporate Expense Tracker schema (see Corporate_Expense_Tracker_PRD.md).
 // Money is stored as integer minor units (paise) so totals never drift.
 // Phase 3+4: users, organisations, members with roles and a manager hierarchy, invites, audit log.
-// Phase 5: expenses. Phase 6: chart of accounts. Phase 7: expense policies.
+// Phase 5: expenses. Phase 6: chart of accounts. Phase 7: expense policies. Phase 8: approvals.
 
 generator client {
   provider = "prisma-client-js"
@@ -49,6 +49,19 @@ enum PolicySeverity {
   WARN
   REQUIRE_REVIEW
   BLOCK
+}
+
+enum ApprovalDecision {
+  APPROVED
+  REJECTED
+  NEEDS_CLARIFICATION
+}
+
+// MANAGER / FINANCE: a person decided. SYSTEM: approved automatically (no person).
+enum ApprovalTier {
+  MANAGER
+  FINANCE
+  SYSTEM
 }
 
 enum PaymentMethod {
@@ -99,6 +112,9 @@ model Organization {
   gstin           String?
   defaultCurrency String          @default("INR") @db.VarChar(3)
   timezone        String          @default("Asia/Kolkata")
+  // When on, expenses that need no review and are under every approval threshold are approved automatically.
+  // Off by default: every expense then waits for a person.
+  autoApproveEnabled Boolean       @default(false)
   createdAt       DateTime        @default(now())
   members         OrgMember[]
   invites         EmployeeInvite[]
@@ -123,7 +139,8 @@ model OrgMember {
   user           User         @relation(fields: [userId], references: [id])
   manager        OrgMember?   @relation("Reports", fields: [managerId], references: [id], onDelete: SetNull)
   reports        OrgMember[]  @relation("Reports")
-  expenses       Expense[]
+  expenses       Expense[]    @relation("ExpenseSubmitter")
+  assignedExpenses Expense[]  @relation("ExpenseApprover")
 
   @@unique([organizationId, userId])
   @@index([organizationId, managerId])
@@ -198,7 +215,10 @@ model Expense {
   createdAt        DateTime       @default(now())
   updatedAt        DateTime       @updatedAt
   organization     Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  submitter        OrgMember      @relation(fields: [submitterId], references: [id], onDelete: NoAction)
+  submitter        OrgMember      @relation("ExpenseSubmitter", fields: [submitterId], references: [id], onDelete: NoAction)
+  // Who the expense is waiting for. null = the finance team's queue (or no approval needed yet).
+  approverId       String?
+  approver         OrgMember?     @relation("ExpenseApprover", fields: [approverId], references: [id], onDelete: NoAction)
   glAccount        GlAccount?     @relation(fields: [glAccountId], references: [id], onDelete: NoAction)
   violations       PolicyViolation[]
 
@@ -206,6 +226,7 @@ model Expense {
   @@index([organizationId, status])
   @@index([organizationId, submitterId, expenseDate])
   @@index([glAccountId])
+  @@index([organizationId, approverId, status])
 }
 
 // The company's Chart of Accounts. The description is what the AI reads later to pick an account, so it should
@@ -273,4 +294,21 @@ model PolicyViolation {
 
   @@index([organizationId, expenseId])
   @@index([policyId])
+}
+
+// Insert-only record of every approval decision (a database trigger rejects UPDATE and DELETE).
+// No foreign keys on purpose, like the audit log: decisions outlive the rows they describe.
+model Approval {
+  id             String           @id @default(cuid())
+  organizationId String
+  expenseId      String
+  // null for SYSTEM (automatic) approvals.
+  approverId     String?
+  tier           ApprovalTier
+  decision       ApprovalDecision
+  comment        String?
+  decidedAt      DateTime         @default(now())
+
+  @@index([organizationId, expenseId])
+  @@index([organizationId, approverId, decidedAt])
 }

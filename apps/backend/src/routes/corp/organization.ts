@@ -13,6 +13,7 @@ const view = (o: {
   gstin: string | null;
   defaultCurrency: string;
   timezone: string;
+  autoApproveEnabled: boolean;
 }) => ({
   id: o.id,
   name: o.name,
@@ -20,6 +21,7 @@ const view = (o: {
   gstin: o.gstin,
   defaultCurrency: o.defaultCurrency,
   timezone: o.timezone,
+  autoApproveEnabled: o.autoApproveEnabled,
 });
 
 organization.get(
@@ -36,7 +38,7 @@ organization.patch(
   requireOrg,
   requireRole('FINANCE_ADMIN'),
   wrap(async (req, res) => {
-    const body = parse<{ name?: string; legalName?: string | null; gstin?: string | null; timezone?: string }>(
+    const body = parse<{ name?: string; legalName?: string | null; gstin?: string | null; timezone?: string; autoApproveEnabled?: boolean }>(
       UpdateOrganizationSchema,
       req.body,
     );
@@ -48,6 +50,13 @@ organization.patch(
       }
     }
     const orgId = req.ctx.orgId!;
+    if (body.autoApproveEnabled === true) {
+      // Without a threshold, "below every threshold" means nothing, so automatic approval needs at least one.
+      const thresholds = await prisma.policy.count({ where: { organizationId: orgId, type: 'APPROVAL_THRESHOLD', active: true } });
+      if (thresholds === 0) {
+        throw new HttpError(400, 'Set an approval threshold in Policies first. Automatic approval only applies below it.');
+      }
+    }
     const updated = await prisma.$transaction(async (tx) => {
       const before = await tx.organization.findUniqueOrThrow({ where: { id: orgId } });
       const after = await tx.organization.update({ where: { id: orgId }, data: body });

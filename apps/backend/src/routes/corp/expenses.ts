@@ -12,6 +12,8 @@ import { audit, clientIp } from '../../audit';
 import { visibleMemberIds } from '../../rbac';
 import { assertNotBlocked, checkExpense, publicViolation, replaceViolations } from '../../policyService';
 import type { Evaluation } from '../../policyEngine';
+import { applyRouting, notifyRouted } from '../../approvalService';
+import { canDecide, type Route } from '../../approvalRouting';
 import { canEdit, canTransition, keyFieldsChanged, statusAfterEdit, type ExpenseStatus } from '../../expenseState';
 
 export const expenses = Router();
@@ -77,10 +79,20 @@ const snapshot = (e: Row) => ({
 });
 
 /** Loads an expense the caller may see in their organisation, or throws 404 (the same answer for "not yours" and "does not exist"). */
-async function loadVisible(req: Request, id: string): Promise<Row> {
+/**
+ * Which expenses the caller may see: finance admins all; everyone else their own, a manager's direct reports',
+ * and anything routed to them for approval.
+ */
+async function visibility(req: Request): Promise<Prisma.ExpenseWhereInput> {
   const ids = await visibleMemberIds(req.ctx);
+  if (!ids) return {};
+  return { OR: [{ submitterId: { in: ids } }, { approverId: req.ctx.memberId }] };
+}
+
+async function loadVisible(req: Request, id: string): Promise<Row> {
+  const vis = await visibility(req);
   const e = await prisma.expense.findFirst({
-    where: { id, organizationId: req.ctx.orgId, ...(ids ? { submitterId: { in: ids } } : {}) },
+    where: { id, organizationId: req.ctx.orgId, AND: [vis] },
     include,
   });
   if (!e) throw new HttpError(404, 'Expense not found');
@@ -109,10 +121,10 @@ expenses.get(
       page: number;
       limit: number;
     }>(ExpenseListQuerySchema, req.query);
-    const ids = await visibleMemberIds(req.ctx);
+    const vis = await visibility(req);
     const where: Prisma.ExpenseWhereInput = {
       organizationId: req.ctx.orgId,
-      ...(q.scope === 'mine' ? { submitterId: req.ctx.memberId } : ids ? { submitterId: { in: ids } } : {}),
+      ...(q.scope === 'mine' ? { submitterId: req.ctx.memberId } : { AND: [vis] }),
       ...(q.status ? { status: q.status } : {}),
       ...(q.from || q.to
         ? { expenseDate: { ...(q.from ? { gte: toDate(q.from) } : {}), ...(q.to ? { lte: toDate(q.to) } : {}) } }
@@ -166,6 +178,7 @@ expenses.post(
       assertNotBlocked(evaluation);
     }
 
+    let plan: Route | null = null;
     const created = await prisma.$transaction(async (tx) => {
       const e = await tx.expense.create({
         data: {
@@ -200,9 +213,12 @@ expenses.post(
           ip: clientIp(req),
         });
         await replaceViolations(tx, orgId, e.id, evaluation!);
+        plan = await applyRouting(tx, { orgId, expenseId: e.id, submitterId: req.ctx.memberId!, evaluation: evaluation!, actorId: req.ctx.memberId ?? null, ip: clientIp(req) });
+        return tx.expense.findUniqueOrThrow({ where: { id: e.id }, include });
       }
       return e;
     });
+    if (plan) void notifyRouted(orgId, created.id, plan, evaluation!.needsReview);
     res.status(201).json(view(created));
   }),
 );
@@ -241,8 +257,43 @@ expenses.get(
       });
       policyCheck = { preview: false, blocked: false, violations: rows.map(publicViolation) };
     }
+    // Approval state: the decisions made, who it is waiting for, and whether the viewer may decide it.
+    const decisions = await prisma.approval.findMany({
+      where: { organizationId: req.ctx.orgId, expenseId: e.id },
+      orderBy: { decidedAt: 'asc' },
+    });
+    const approverIds = [...new Set([...decisions.map((d) => d.approverId), e.approverId].filter((x): x is string => !!x))];
+    const approvers = await prisma.orgMember.findMany({
+      where: { id: { in: approverIds }, organizationId: req.ctx.orgId },
+      include: { user: { select: { name: true } } },
+    });
+    const approverName = new Map(approvers.map((a) => [a.id, a.user.name]));
+    const decide = canDecide({
+      actor: { id: req.ctx.memberId!, role: req.ctx.role! },
+      submitterId: e.submitterId,
+      submitterManagerId: e.submitter.managerId,
+      approverId: e.approverId,
+    });
+    const waiting = e.status === 'PENDING_APPROVAL';
+    let noEligibleApprover = false;
+    if (waiting && !e.approverId) {
+      const others = await prisma.orgMember.count({
+        where: { organizationId: req.ctx.orgId, role: 'FINANCE_ADMIN', active: true, id: { not: e.submitterId } },
+      });
+      noEligibleApprover = others === 0;
+    }
     res.json({
       ...view(e),
+      canDecide: waiting && decide.ok,
+      waitingFor: waiting ? (e.approverId ? (approverName.get(e.approverId) ?? 'An approver') : 'The finance team') : null,
+      noEligibleApprover,
+      approvals: decisions.map((d) => ({
+        decision: d.decision,
+        tier: d.tier,
+        comment: d.comment,
+        decidedAt: d.decidedAt,
+        decidedBy: d.approverId ? (approverName.get(d.approverId) ?? 'Unknown') : 'Automatic approval',
+      })),
       policyCheck,
       timeline: events.map((x) => ({
         at: x.createdAt,
@@ -301,6 +352,7 @@ expenses.patch(
     const approvalReset =
       (current.status === 'PENDING_APPROVAL' && keyFieldsChanged(changed)) || current.status === 'NEEDS_CLARIFICATION';
 
+    let resubmitPlan: Route | null = null;
     const updated = await prisma.$transaction(async (tx) => {
       // The status guard makes a concurrent withdraw or decision win over this edit.
       const r = await tx.expense.updateMany({
@@ -324,8 +376,14 @@ expenses.patch(
         after: { ...Object.fromEntries(changed.map((k) => [k, body[k] ?? null])), status: e.status, approvalReset },
         ip: clientIp(req),
       });
+      if (current.status === 'NEEDS_CLARIFICATION' && evaluation) {
+        // Answering a clarification request sends it back to the approver (or approves it, if nothing needs a person).
+        resubmitPlan = await applyRouting(tx, { orgId, expenseId: current.id, submitterId: current.submitterId, evaluation, actorId: req.ctx.memberId ?? null, ip: clientIp(req) });
+        return tx.expense.findUniqueOrThrow({ where: { id: current.id }, include });
+      }
       return e;
     });
+    if (resubmitPlan && evaluation) void notifyRouted(orgId, current.id, resubmitPlan, evaluation.needsReview);
     res.json(view(updated));
   }),
 );
@@ -349,7 +407,8 @@ async function transition(req: Request, id: string, to: ExpenseStatus, action: s
     );
     assertNotBlocked(evaluation);
   }
-  return prisma.$transaction(async (tx) => {
+  let plan: Route | null = null;
+  const result = await prisma.$transaction(async (tx) => {
     const r = await tx.expense.updateMany({
       where: { id, organizationId: orgId, status: current.status },
       data: { status: to, ...(to === 'PENDING_APPROVAL' ? { submittedAt: new Date() } : {}) },
@@ -366,8 +425,13 @@ async function transition(req: Request, id: string, to: ExpenseStatus, action: s
       after: { status: to },
       ip: clientIp(req),
     });
+    if (evaluation) {
+      plan = await applyRouting(tx, { orgId, expenseId: id, submitterId: current.submitterId, evaluation, actorId: req.ctx.memberId ?? null, ip: clientIp(req) });
+    }
     return tx.expense.findUniqueOrThrow({ where: { id }, include });
   });
+  if (plan && evaluation) void notifyRouted(orgId, id, plan, evaluation.needsReview);
+  return result;
 }
 
 // Submitting always means "waiting for approval" for now: approval rules and thresholds come in later phases,

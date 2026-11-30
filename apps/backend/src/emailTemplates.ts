@@ -221,3 +221,84 @@ export function resetEmail(o: { name: string; code: string; link: string }): Ema
     `The code works once and expires in 30 minutes. If you didn't ask for this, ignore this email.`;
   return { subject, html, text };
 }
+
+// ── Approvals ────────────────────────────────────────────────────────────────
+
+const detailRows = (rows: [string, string][]) =>
+  `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 18px;">` +
+  rows
+    .map(
+      ([k, v]) =>
+        `<tr><td style="padding:6px 0;font-family:${FONT};font-size:14px;color:${MUTED};width:38%;">${esc(k)}</td><td style="padding:6px 0;font-family:${FONT};font-size:15px;color:${INK};">${esc(v)}</td></tr>`,
+    )
+    .join('') +
+  `</table>`;
+
+/** To the person who has to decide an expense. `amount` is already formatted (for example "₹1,200"). */
+export function approvalRequestEmail(o: {
+  approverName: string;
+  submitterName: string;
+  merchant: string;
+  amount: string;
+  purpose: string;
+  needsReview: boolean;
+  link: string;
+}): Email {
+  const subject = `${o.submitterName} submitted ${o.amount} for your approval`;
+  const html = layout({
+    preheader: `${o.submitterName} submitted an expense of ${o.amount} at ${o.merchant}.`,
+    title: 'An expense is waiting for you',
+    body:
+      para(`Hi ${esc(o.approverName)}, <strong>${esc(o.submitterName)}</strong> submitted an expense that needs your decision.`) +
+      detailRows([
+        ['Merchant', o.merchant],
+        ['Amount', o.amount],
+        ['Purpose', o.purpose],
+        ...(o.needsReview ? ([['Note', 'A company rule asks for a review of this expense.']] as [string, string][]) : []),
+      ]) +
+      button('Review expense', o.link),
+    footer: `You received this because you are an approver for ${esc(o.submitterName)}.`,
+  });
+  const text =
+    `Hi ${o.approverName},\n\n${o.submitterName} submitted an expense that needs your decision.\n\n` +
+    `Merchant: ${o.merchant}\nAmount: ${o.amount}\nPurpose: ${o.purpose}\n` +
+    (o.needsReview ? 'Note: a company rule asks for a review of this expense.\n' : '') +
+    `\nReview it here: ${o.link}`;
+  return { subject, html, text };
+}
+
+/** To the person who submitted: the outcome of their expense. */
+export function decisionEmail(o: {
+  name: string;
+  merchant: string;
+  amount: string;
+  decision: 'APPROVED' | 'REJECTED' | 'NEEDS_CLARIFICATION';
+  automatic: boolean;
+  decidedBy: string | null;
+  comment: string | null;
+  link: string;
+}): Email {
+  const words = {
+    APPROVED: { title: 'Your expense was approved', verb: 'approved' },
+    REJECTED: { title: 'Your expense was rejected', verb: 'rejected' },
+    NEEDS_CLARIFICATION: { title: 'Your expense needs more information', verb: 'sent back with a question' },
+  }[o.decision];
+  const who = o.automatic ? 'automatically, because it is within company policy' : `by ${o.decidedBy ?? 'an approver'}`;
+  const subject = `${words.title}: ${o.merchant} ${o.amount}`;
+  const html = layout({
+    preheader: `${o.merchant}, ${o.amount}: ${words.verb}.`,
+    title: words.title,
+    body:
+      para(`Hi ${esc(o.name)}, your expense at <strong>${esc(o.merchant)}</strong> for <strong>${esc(o.amount)}</strong> was ${words.verb} ${esc(who)}.`) +
+      (o.comment ? detailRows([['Comment', o.comment]]) : '') +
+      (o.decision === 'NEEDS_CLARIFICATION' ? para('Please update the expense in the app. It goes back for approval when you save.') : '') +
+      button('Open expense', o.link),
+    footer: `You received this because you submitted this expense.`,
+  });
+  const text =
+    `Hi ${o.name},\n\nYour expense at ${o.merchant} for ${o.amount} was ${words.verb} ${who}.\n` +
+    (o.comment ? `\nComment: ${o.comment}\n` : '') +
+    (o.decision === 'NEEDS_CLARIFICATION' ? '\nPlease update the expense in the app. It goes back for approval when you save.\n' : '') +
+    `\nOpen it here: ${o.link}`;
+  return { subject, html, text };
+}

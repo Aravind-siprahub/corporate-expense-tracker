@@ -1,7 +1,7 @@
 import { Navigate } from 'react-router-dom';
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { FlaskConical, Plus, ShieldCheck } from 'lucide-react';
+import { FlaskConical, Plus, ShieldCheck, Zap } from 'lucide-react';
 import { api } from '../../_lib/api';
 import { formatAmountInput, inr, toPaise, toRupeesText, today } from '../../_lib/format';
 import {
@@ -50,6 +50,11 @@ function toParam(type: PolicyType, text: string): number | null {
 
 function Policies({ canEdit }: { canEdit: boolean }) {
   const qc = useQueryClient();
+  const org = useQuery({ queryKey: ['organization'], queryFn: () => api<{ autoApproveEnabled: boolean }>('GET', '/corp/organization') });
+  const setAuto = useMutation({
+    mutationFn: (on: boolean) => api('PATCH', '/corp/organization', { autoApproveEnabled: on }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['organization'] }),
+  });
   const list = useQuery({ queryKey: ['policies'], queryFn: () => api<Policy[]>('GET', '/corp/policies') });
   const accounts = useQuery({ queryKey: ['accounts'], queryFn: () => api<Account[]>('GET', '/corp/accounts') });
   const refresh = () => qc.invalidateQueries({ queryKey: ['policies'] });
@@ -229,6 +234,22 @@ function Policies({ canEdit }: { canEdit: boolean }) {
 
         {canEdit && (
           <div className="space-y-5 lg:col-span-2">
+            <Panel title="Automatic approval" icon={Zap} tone="amber">
+              <p className="mb-3 text-xs text-slate-500">
+                Off: every submitted expense waits for a manager or finance. On: an expense is approved automatically only when no rule asks for a review and it is not above any approval threshold. Needs at least one approval threshold rule.
+              </p>
+              <Notice error={setAuto.error} />
+              <label className="flex items-center gap-3 text-sm font-medium text-slate-800">
+                <input
+                  type="checkbox"
+                  checked={org.data?.autoApproveEnabled ?? false}
+                  disabled={org.isLoading || setAuto.isPending}
+                  onChange={(e) => setAuto.mutate(e.target.checked)}
+                />
+                Approve clean expenses automatically
+              </label>
+            </Panel>
+
             <Panel title="Add a rule" icon={Plus} tone="green">
               <Notice error={create.error} />
               <form

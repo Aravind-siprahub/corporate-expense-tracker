@@ -50,7 +50,7 @@ export default function Home() {
         </Panel>
       )}
       <p className="mt-6 max-w-xl text-sm text-slate-500">
-        Manager approvals are coming in the next release. Expenses you submit wait for approval.
+        Expenses you submit are reviewed by your manager, or by the finance team when you have none.
       </p>
     </>
   );

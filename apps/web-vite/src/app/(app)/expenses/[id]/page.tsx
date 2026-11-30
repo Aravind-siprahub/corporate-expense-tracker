@@ -1,6 +1,7 @@
 import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { History, Pencil, Receipt, Send, ShieldCheck, Trash2, Undo2 } from 'lucide-react';
+import { CheckCircle2, CircleHelp, Gavel, History, Pencil, Receipt, Send, ShieldCheck, Trash2, Undo2, XCircle } from 'lucide-react';
 import { api, ApiError } from '../../../_lib/api';
 import { dayLabel, inr } from '../../../_lib/format';
 import {
@@ -12,7 +13,7 @@ import {
   type ExpenseDetail,
 } from '../../../_lib/expense';
 import { ViolationList } from '../../../_components/Violations';
-import { Loading, Notice, PageHeader, Panel, btn, btnGhost, useMe } from '../../../_components/Shell';
+import { Loading, Notice, PageHeader, Panel, btn, btnGhost, input, useMe } from '../../../_components/Shell';
 
 const Row = ({ label, children }: { label: string; children: React.ReactNode }) => (
   <>
@@ -20,6 +21,56 @@ const Row = ({ label, children }: { label: string; children: React.ReactNode }) 
     <dd className="col-span-2 text-slate-800">{children}</dd>
   </>
 );
+
+const DECISION_TEXT = { APPROVED: 'Approved', REJECTED: 'Rejected', NEEDS_CLARIFICATION: 'Question asked' } as const;
+const DECISION_TONE = { APPROVED: 'text-emerald-700', REJECTED: 'text-rose-700', NEEDS_CLARIFICATION: 'text-amber-700' } as const;
+
+/** Approve, ask a question, or reject. A reason is required for the last two. */
+function DecisionPanel({ expenseId, onDone }: { expenseId: string; onDone: () => void }) {
+  const [comment, setComment] = useState('');
+  const [localError, setLocalError] = useState<string | null>(null);
+  const decide = useMutation({
+    mutationFn: (decision: 'APPROVED' | 'REJECTED' | 'NEEDS_CLARIFICATION') =>
+      api('POST', `/corp/approvals/${expenseId}/decision`, { decision, ...(comment.trim() ? { comment: comment.trim() } : {}) }),
+    onSuccess: () => {
+      setComment('');
+      onDone();
+    },
+  });
+  const go = (d: 'APPROVED' | 'REJECTED' | 'NEEDS_CLARIFICATION') => {
+    if (d !== 'APPROVED' && comment.trim().length < 3) {
+      setLocalError('Please write a short reason first.');
+      return;
+    }
+    setLocalError(null);
+    decide.mutate(d);
+  };
+  return (
+    <Panel title="Your decision" icon={Gavel} tone="blue" className="mb-5 max-w-2xl">
+      <Notice error={localError ? new Error(localError) : decide.error} />
+      <textarea
+        className={input}
+        rows={2}
+        value={comment}
+        maxLength={500}
+        onChange={(e) => setComment(e.target.value)}
+        placeholder="Comment (needed to reject or to ask a question)"
+        aria-label="Comment"
+      />
+      <div className="mt-3 flex flex-wrap gap-3">
+        <button className={btn} disabled={decide.isPending} onClick={() => go('APPROVED')}>
+          <CheckCircle2 size={16} /> Approve
+        </button>
+        <button className={btnGhost} disabled={decide.isPending} onClick={() => go('NEEDS_CLARIFICATION')}>
+          <CircleHelp size={16} /> Ask a question
+        </button>
+        <button className={btnGhost} disabled={decide.isPending} onClick={() => go('REJECTED')}>
+          <XCircle size={16} /> Reject
+        </button>
+      </div>
+    </Panel>
+  );
+}
 
 export default function ExpenseDetailPage() {
   const { id } = useParams();
@@ -30,6 +81,7 @@ export default function ExpenseDetailPage() {
   const done = () => {
     qc.invalidateQueries({ queryKey: ['expense', id] });
     qc.invalidateQueries({ queryKey: ['expenses'] });
+    qc.invalidateQueries({ queryKey: ['approvals'] });
   };
   const submit = useMutation({ mutationFn: () => api('POST', `/corp/expenses/${id}/submit`), onSuccess: done });
   const withdraw = useMutation({ mutationFn: () => api('POST', `/corp/expenses/${id}/withdraw`), onSuccess: done });
@@ -104,6 +156,16 @@ export default function ExpenseDetailPage() {
         </div>
       )}
 
+      {e.status === 'PENDING_APPROVAL' && (
+        <p className="mb-5 text-sm text-slate-600">
+          Waiting for <strong>{e.waitingFor}</strong> to decide.
+          {e.noEligibleApprover && (
+            <span className="ml-1 text-amber-700">No one can approve this yet: a second finance admin or a manager above you is needed.</span>
+          )}
+        </p>
+      )}
+      {e.canDecide && <DecisionPanel expenseId={e.id} onDone={done} />}
+
       <div className="grid gap-5 lg:grid-cols-5">
         <Panel title="Details" icon={Receipt} tone="purple" className="lg:col-span-3">
           <dl className="grid grid-cols-3 gap-y-2.5 text-sm">
@@ -137,6 +199,21 @@ export default function ExpenseDetailPage() {
             <Row label="Source">{e.sourceChannel === 'APP' ? 'App' : e.sourceChannel}</Row>
           </dl>
         </Panel>
+
+        {e.approvals.length > 0 && (
+          <Panel title="Decisions" icon={Gavel} tone="blue" className="lg:col-span-5">
+            <ul className="space-y-3">
+              {e.approvals.map((a, i) => (
+                <li key={i} className="text-sm">
+                  <span className={`font-semibold ${DECISION_TONE[a.decision]}`}>{DECISION_TEXT[a.decision]}</span>
+                  <span className="text-slate-600"> by {a.decidedBy}</span>
+                  <span className="text-xs text-slate-400"> · {new Date(a.decidedAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}</span>
+                  {a.comment && <div className="mt-0.5 text-slate-700">“{a.comment}”</div>}
+                </li>
+              ))}
+            </ul>
+          </Panel>
+        )}
 
         <Panel title="Company rules" icon={ShieldCheck} tone="teal" className="lg:col-span-5">
           {e.policyCheck.violations.length === 0 ? (

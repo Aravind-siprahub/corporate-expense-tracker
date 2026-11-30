@@ -1,7 +1,7 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { BookOpen, House, ShieldCheck, LayoutDashboard, Loader2, LogOut, Receipt, Settings, Users, type LucideIcon } from 'lucide-react';
+import { BookOpen, CheckSquare, House, ShieldCheck, LayoutDashboard, Loader2, LogOut, Receipt, Settings, Users, type LucideIcon } from 'lucide-react';
 import { api, getToken, setToken } from '../_lib/api';
 import { ROLE_LABEL, type Me, type Role } from '../_lib/types';
 import { Avatar, Loading, Notice, Panel, btn, btnGhost, input, type Tone } from './ui';
@@ -13,6 +13,7 @@ export * from './ui';
 const nav: { href: string; label: string; icon: LucideIcon; tone: Tone; roles?: Role[] }[] = [
   { href: '/dashboard', label: 'Home', icon: LayoutDashboard, tone: 'blue' },
   { href: '/expenses', label: 'Expenses', icon: Receipt, tone: 'purple' },
+  { href: '/approvals', label: 'Approvals', icon: CheckSquare, tone: 'green', roles: ['MANAGER', 'FINANCE_ADMIN'] },
   { href: '/accounts', label: 'Accounts', icon: BookOpen, tone: 'amber', roles: ['FINANCE_ADMIN'] },
   { href: '/policies', label: 'Policies', icon: ShieldCheck, tone: 'teal', roles: ['MANAGER', 'FINANCE_ADMIN'] },
   { href: '/employees', label: 'People', icon: Users, tone: 'purple', roles: ['MANAGER', 'FINANCE_ADMIN'] },
@@ -103,6 +104,15 @@ export function Shell({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
   const [coldStart, setColdStart] = useState(false);
   const me = useMe();
+  // How many expenses wait for this person's decision (shown as a badge on Approvals).
+  const role = me.data?.organization?.role;
+  const waiting = useQuery({
+    queryKey: ['approvals', 'count'],
+    queryFn: () => api<{ total: number }>('GET', '/corp/approvals?limit=1'),
+    enabled: role === 'MANAGER' || role === 'FINANCE_ADMIN',
+    refetchInterval: 30_000,
+  });
+  const waitingCount = waiting.data?.total ?? 0;
 
   useEffect(() => {
     const handler = (e: Event) => {
@@ -174,6 +184,9 @@ export function Shell({ children }: { children: ReactNode }) {
                 >
                   <n.icon size={19} className={on ? 'text-white' : ICON_COLOR[n.tone]} />
                   {n.label}
+                  {n.href === '/approvals' && waitingCount > 0 && (
+                    <span className={`ml-auto rounded-full px-2 py-0.5 text-xs font-semibold ${on ? 'bg-white text-primary-700' : 'bg-primary-600 text-white'}`}>{waitingCount}</span>
+                  )}
                 </Link>
               );
             })}
@@ -217,7 +230,7 @@ export function Shell({ children }: { children: ReactNode }) {
           style={{ paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))' }}
         >
           {visibleNav.map((n) => (
-            <MobileTab key={n.href} href={n.href} label={n.label} icon={n.icon} on={active(n.href)} />
+            <MobileTab key={n.href} href={n.href} label={n.label} icon={n.icon} on={active(n.href)} badge={n.href === '/approvals' ? waitingCount : 0} />
           ))}
         </nav>
       )}
@@ -225,11 +238,16 @@ export function Shell({ children }: { children: ReactNode }) {
   );
 }
 
-function MobileTab({ href, label, icon: Icon, on }: { href: string; label: string; icon: LucideIcon; on: boolean }) {
+function MobileTab({ href, label, icon: Icon, on, badge = 0 }: { href: string; label: string; icon: LucideIcon; on: boolean; badge?: number }) {
   return (
-    <Link to={href} className={`flex w-16 flex-col items-center gap-0.5 py-1 text-[11px] ${on ? 'font-semibold text-primary-700' : 'text-slate-500'}`}>
-      <Icon size={21} />
-      {label}
+    <Link to={href} className={`relative flex min-w-0 flex-1 flex-col items-center gap-0.5 py-1 text-[10px] ${on ? 'font-semibold text-primary-700' : 'text-slate-500'}`}>
+      <span className="relative">
+        <Icon size={21} />
+        {badge > 0 && (
+          <span className="absolute -right-2.5 -top-1.5 min-w-[16px] rounded-full bg-primary-600 px-1 text-center text-[10px] font-semibold leading-4 text-white">{badge}</span>
+        )}
+      </span>
+      <span className="max-w-full truncate">{label}</span>
     </Link>
   );
 }
