@@ -1,8 +1,14 @@
-export type Role = 'ADMIN' | 'MEMBER';
+export type Role = 'EMPLOYEE' | 'MANAGER' | 'FINANCE_ADMIN';
+
+export const ROLE_LABEL: Record<Role, string> = {
+  EMPLOYEE: 'Employee',
+  MANAGER: 'Manager',
+  FINANCE_ADMIN: 'Finance Admin',
+};
 
 export interface Me {
   user: { id: string; email: string; name: string };
-  family: { id: string; name: string; role: Role } | null;
+  organization: { id: string; name: string; role: Role; memberId: string } | null;
 }
 
 export interface Category {

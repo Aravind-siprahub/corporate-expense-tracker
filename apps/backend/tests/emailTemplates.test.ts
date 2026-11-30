@@ -7,7 +7,7 @@ const reset = () => resetEmail({ name: 'Priya', code: 'ABCD-2345', link: 'https:
 const all = () => [
   ['reset', reset()],
   ['welcome', welcomeEmail({ name: 'Priya', appUrl: 'https://app.example.test' })],
-  ['invite', inviteEmail({ inviter: 'Aravind', family: 'Sharma Family', email: 'p@example.test', link: 'https://app.example.test/join?token=x', code: 'ABCD-2345' })],
+  ['invite', inviteEmail({ inviter: 'Aravind', organization: 'Acme Pvt Ltd', email: 'p@example.test', link: 'https://app.example.test/join?token=x', code: 'ABCD-2345' })],
 ] as const;
 
 describe('branded email layout (every template)', () => {
@@ -82,24 +82,24 @@ describe('password reset email', () => {
     assert.ok(m.html.includes('expires in 30 minutes'));
   });
 
-  it('escapes anything that comes from a person (name, family, email)', () => {
+  it('escapes anything that comes from a person (name, organization, email)', () => {
     const m = resetEmail({ name: '<script>alert(1)</script>', code: 'ABCD-2345', link: 'https://x.test/?a=1&b="2"' });
     assert.ok(!m.html.includes('<script>alert(1)</script>'));
     assert.ok(m.html.includes('&lt;script&gt;'));
-    const inv = inviteEmail({ inviter: '<b>x</b>', family: '"F"', email: 'a@b.test', link: 'https://x.test', code: 'ABCD-2345' });
+    const inv = inviteEmail({ inviter: '<b>x</b>', organization: '"F"', email: 'a@b.test', link: 'https://x.test', code: 'ABCD-2345' });
     assert.ok(!inv.html.includes('<b>x</b>'));
   });
 });
 
-describe('family invitation email', () => {
+describe('employee invitation email', () => {
   const invite = (over: Partial<Parameters<typeof inviteEmail>[0]> = {}) =>
-    inviteEmail({ inviter: 'Aravind', family: 'Siddy', email: 'priya@example.test', link: 'https://app.example.test/join?token=SECRETTOKEN', code: 'ABCD-2345', ...over });
+    inviteEmail({ inviter: 'Aravind', organization: 'Siddy', email: 'priya@example.test', link: 'https://app.example.test/join?token=SECRETTOKEN', code: 'ABCD-2345', ...over });
 
-  it("is headed \"You're invited to join <family>!\" and names the inviter and the family", () => {
+  it("is headed \"You're invited to join <organization>!\" and names the inviter and the organization", () => {
     const h = invite().html;
     assert.match(h, /<h1[^>]*>You&#39;re invited to join Siddy!<\/h1>/);
     assert.match(h, /<strong>Aravind<\/strong> has invited you to join <strong>Siddy<\/strong> on Expense Tracker/);
-    assert.equal(invite({ family: 'Sharma Family' }).subject, 'Aravind invited you to Sharma Family on Expense Tracker');
+    assert.equal(invite({ organization: 'Acme Pvt Ltd' }).subject, 'Aravind invited you to Acme Pvt Ltd on Expense Tracker');
   });
 
   it('says "Your invite code" (not "verification code") and shows the code in a light-gray box', () => {
@@ -148,8 +148,8 @@ describe('family invitation email', () => {
     assert.ok(m.text.includes('4. Enter the invite code to join Siddy.'));
   });
 
-  it('escapes the inviter, family and email', () => {
-    const m = invite({ inviter: '<i>x</i>', family: '<b>F</b>', email: 'a"b@example.test' });
+  it('escapes the inviter, organization and email', () => {
+    const m = invite({ inviter: '<i>x</i>', organization: '<b>F</b>', email: 'a"b@example.test' });
     assert.ok(!m.html.includes('<i>x</i>') && !m.html.includes('<b>F</b>'));
     assert.ok(m.html.includes('&lt;b&gt;F&lt;/b&gt;'));
   });

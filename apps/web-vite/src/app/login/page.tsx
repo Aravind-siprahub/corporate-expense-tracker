@@ -69,13 +69,13 @@ export default function LoginPage() {
   return (
     <AuthShell
       title={mode === 'login' ? 'Welcome back' : 'Create your account'}
-      subtitle={mode === 'login' ? 'Log in to your family account.' : 'Start tracking your family spending.'}
+      subtitle={mode === 'login' ? 'Log in to your company expense account.' : 'Create your account to join your company.'}
     >
       <form className="space-y-4" onSubmit={submit}>
         {expired && !error && <Notice tone="warn">Your session expired. Please log in again.</Notice>}
         {invited && (
           <Notice tone="success">
-            You&apos;ve been invited to join a family. Create an account (or log in) using the invited email address and you&apos;ll be added automatically.
+            You&apos;ve been invited to join your company. Create an account (or log in) using the invited email address and you&apos;ll be added automatically.
           </Notice>
         )}
         <Notice error={error} />

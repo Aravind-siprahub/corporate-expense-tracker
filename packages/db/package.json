@@ -10,11 +10,11 @@
     "db:migrate": "prisma migrate dev",
     "db:migrate:prod": "prisma migrate deploy",
     "db:studio": "prisma studio",
-    "seed:sample": "node scripts/seed-sample.cjs",
-    "user:delete": "node scripts/delete-user.cjs"
+    "seed:org": "node scripts/seed-org.cjs"
   },
   "dependencies": {
-    "@prisma/client": "^5.13.0"
+    "@prisma/client": "^5.13.0",
+    "bcryptjs": "^3.0.3"
   },
   "devDependencies": {
     "prisma": "^5.13.0",

@@ -31,3 +31,15 @@ test('guard also checks the unpooled URL', () => {
     assertCorporateEnvironment({ ...ok, DATABASE_URL_UNPOOLED: 'postgresql://u:p@h/neondb' }),
   );
 });
+test('guard with CORPORATE_DB_MARKER requires the corporate project reference', () => {
+  const sb = { APP_ID: 'corporate', CORPORATE_DB_MARKER: 'abcdcorp123' } as NodeJS.ProcessEnv;
+  assert.doesNotThrow(() =>
+    assertCorporateEnvironment({ ...sb, DATABASE_URL: 'postgresql://postgres.abcdcorp123:p@aws-0-ap-south-1.pooler.supabase.com:6543/postgres' }),
+  );
+  assert.doesNotThrow(() =>
+    assertCorporateEnvironment({ ...sb, DATABASE_URL: 'postgresql://postgres:p@db.abcdcorp123.supabase.co:5432/postgres' }),
+  );
+  assert.throws(() =>
+    assertCorporateEnvironment({ ...sb, DATABASE_URL: 'postgresql://postgres.otherproject:p@aws-0-ap-south-1.pooler.supabase.com:6543/postgres' }),
+  );
+});

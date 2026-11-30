@@ -1,38 +1,18 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import {
-  BarChart3,
-  Ellipsis,
-  House,
-  LayoutDashboard,
-  Loader2,
-  LogOut,
-  Plus,
-  Receipt,
-  Settings,
-  Tag,
-  Target,
-  Users,
-  Wallet,
-  type LucideIcon,
-} from 'lucide-react';
+import { House, LayoutDashboard, Loader2, LogOut, Settings, Users, type LucideIcon } from 'lucide-react';
 import { api, getToken, setToken } from '../_lib/api';
-import type { Me } from '../_lib/types';
+import { ROLE_LABEL, type Me, type Role } from '../_lib/types';
 import { Avatar, Loading, Notice, Panel, btn, btnGhost, input, type Tone } from './ui';
 import { InstallBanner } from './InstallApp';
 
 // Everything the pages import from here lives in ui.tsx; re-exported so imports stay short.
 export * from './ui';
 
-const nav: { href: string; label: string; icon: LucideIcon; tone: Tone }[] = [
-  { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, tone: 'blue' },
-  { href: '/expenses', label: 'Expenses', icon: Receipt, tone: 'purple' },
-  { href: '/income', label: 'Income', icon: Wallet, tone: 'amber' },
-  { href: '/budget', label: 'Budget', icon: Target, tone: 'red' },
-  { href: '/reports', label: 'Reports', icon: BarChart3, tone: 'teal' },
-  { href: '/family', label: 'Family', icon: Users, tone: 'blue' },
-  { href: '/categories', label: 'Categories', icon: Tag, tone: 'amber' },
+const nav: { href: string; label: string; icon: LucideIcon; tone: Tone; roles?: Role[] }[] = [
+  { href: '/dashboard', label: 'Home', icon: LayoutDashboard, tone: 'blue' },
+  { href: '/employees', label: 'People', icon: Users, tone: 'purple', roles: ['MANAGER', 'FINANCE_ADMIN'] },
   { href: '/settings', label: 'Settings', icon: Settings, tone: 'slate' },
 ];
 
@@ -49,29 +29,23 @@ const ICON_COLOR: Record<Tone, string> = {
 export const useMe = () =>
   useQuery({ queryKey: ['me'], queryFn: () => api<Me>('GET', '/me'), retry: false });
 
-/** Shown to a signed-in user who is not in a family yet. */
+/** Shown to a signed-in user who is not in an organisation yet: there is no self-service company sign-up. */
 function Onboarding({ name }: { name: string }) {
   const qc = useQueryClient();
-  const [familyName, setFamilyName] = useState('');
   const [code, setCode] = useState('');
-  const done = () => qc.invalidateQueries();
-  const create = useMutation({
-    mutationFn: () => api('POST', '/family', { name: familyName }),
-    onSuccess: done,
-  });
   const join = useMutation({
     // The one-click email link passes a long token; typing the short verification code sends `code`.
     mutationFn: (token?: string) =>
-      api('POST', '/invites/accept', token ? { token: token.trim() } : { code: code.trim() }),
-    onSuccess: done,
+      api('POST', '/corp/invites/accept', token ? { token: token.trim() } : { code: code.trim() }),
+    onSuccess: () => qc.invalidateQueries(),
   });
 
   // An invite opened from the email link was saved by /join: accept it right away.
   useEffect(() => {
     try {
-      const saved = sessionStorage.getItem('fet_invite');
+      const saved = sessionStorage.getItem('corp_invite');
       if (saved) {
-        sessionStorage.removeItem('fet_invite');
+        sessionStorage.removeItem('corp_invite');
         setCode(saved);
         join.mutate(saved);
       }
@@ -85,31 +59,11 @@ function Onboarding({ name }: { name: string }) {
     <div className="mx-auto max-w-md space-y-4 pt-6">
       <div>
         <h1 className="text-2xl font-bold tracking-tight">Welcome, {name}</h1>
-        <p className="mt-1 text-sm text-slate-500">Create your family group, or join one with the verification code from your invite email.</p>
+        <p className="mt-1 text-sm text-slate-500">
+          Join your organisation with the verification code from your invite email. Your finance team sends the invite.
+        </p>
       </div>
-      <Panel title="Create a family" icon={House}>
-        <Notice error={create.error} />
-        <form
-          className="space-y-3"
-          onSubmit={(e: FormEvent) => {
-            e.preventDefault();
-            create.mutate();
-          }}
-        >
-          <input
-            className={input}
-            placeholder="e.g. Sharma Family"
-            value={familyName}
-            onChange={(e) => setFamilyName(e.target.value)}
-            required
-            minLength={2}
-          />
-          <button className={`${btn} w-full`} disabled={create.isPending}>
-            Create Family
-          </button>
-        </form>
-      </Panel>
-      <Panel title="Join with a verification code" icon={Users} tone="green">
+      <Panel title="Join with a verification code" icon={House} tone="green">
         <Notice error={join.error} />
         <form
           className="space-y-3"
@@ -130,8 +84,8 @@ function Onboarding({ name }: { name: string }) {
           <p className="text-xs text-slate-500">
             Use the 8-character code from the email, and sign in with the same email address the invite was sent to.
           </p>
-          <button className={`${btnGhost} w-full`} disabled={join.isPending || code.trim().length < 6}>
-            {join.isPending ? 'Checking…' : 'Join Family'}
+          <button className={`${btn} w-full`} disabled={join.isPending || code.trim().length < 6}>
+            {join.isPending ? 'Checking…' : 'Join organisation'}
           </button>
         </form>
       </Panel>
@@ -164,7 +118,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const logout = () => {
     setToken(null);
     try {
-      sessionStorage.removeItem('fet_invite');
+      sessionStorage.removeItem('corp_invite');
     } catch {
       /* storage unavailable */
     }
@@ -185,8 +139,9 @@ export function Shell({ children }: { children: ReactNode }) {
   }
 
   const active = (href: string) => path === href || path.startsWith(href + '/');
-  const { user, family } = me.data;
-  const roleLabel = family?.role === 'ADMIN' ? 'Family Admin' : 'Family Member';
+  const { user, organization } = me.data;
+  const roleLabel = organization ? ROLE_LABEL[organization.role] : '';
+  const visibleNav = nav.filter((n) => !n.roles || (organization && n.roles.includes(organization.role)));
 
   return (
     <div className="min-h-screen md:flex">
@@ -196,13 +151,13 @@ export function Shell({ children }: { children: ReactNode }) {
           <img src="/logo-mark.png" alt="" width={40} height={40} className="h-10 w-10 shrink-0" />
           <div className="min-w-0">
             <div className="truncate text-[17px] font-bold leading-5 text-primary-800">Expense Tracker</div>
-            <div className="truncate text-xs text-slate-500">{family?.name ?? 'No family yet'}</div>
+            <div className="truncate text-xs text-slate-500">{organization?.name ?? 'No organisation yet'}</div>
           </div>
         </div>
 
         <nav className="flex-1 space-y-1 px-3 py-2">
-          {family &&
-            nav.map((n) => {
+          {organization &&
+            visibleNav.map((n) => {
               const on = active(n.href);
               return (
                 <Link
@@ -225,7 +180,7 @@ export function Shell({ children }: { children: ReactNode }) {
           <Avatar name={user.name} size={38} />
           <div className="min-w-0 flex-1">
             <div className="truncate text-sm font-semibold text-slate-800">{user.name}</div>
-            <div className="truncate text-xs text-slate-500">{family ? roleLabel : 'No family'}</div>
+            <div className="truncate text-xs text-slate-500">{organization ? roleLabel : 'No organisation'}</div>
           </div>
           <button
             onClick={logout}
@@ -246,30 +201,21 @@ export function Shell({ children }: { children: ReactNode }) {
               <span>Connecting to your account. This may take a moment.</span>
             </div>
           )}
-          {family && <InstallBanner />}
-          {family ? children : <Onboarding name={user.name} />}
+          {organization && <InstallBanner />}
+          {organization ? children : <Onboarding name={user.name} />}
         </div>
       </main>
 
       {/* Mobile bottom navigation */}
-      {family && (
+      {organization && (
         <nav
           className="fixed inset-x-0 bottom-0 z-20 flex items-end justify-around border-t border-slate-200/70 bg-white/95 px-2 pt-1.5 backdrop-blur md:hidden"
           // Keeps the bar above the home indicator on phones when the app is installed.
           style={{ paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))' }}
         >
-          {[nav[0], nav[1]].map((n) => (
+          {visibleNav.map((n) => (
             <MobileTab key={n.href} href={n.href} label={n.label} icon={n.icon} on={active(n.href)} />
           ))}
-          <Link
-            to="/expenses/new"
-            aria-label="Add expense"
-            className="-mt-6 flex h-14 w-14 items-center justify-center rounded-full bg-primary-600 text-white shadow-nav"
-          >
-            <Plus size={28} />
-          </Link>
-          <MobileTab href="/reports" label="Reports" icon={BarChart3} on={active('/reports')} />
-          <MobileTab href="/more" label="More" icon={Ellipsis} on={active('/more')} />
         </nav>
       )}
     </div>

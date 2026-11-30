@@ -55,10 +55,14 @@ if (!JWT_SECRET || JWT_SECRET === 'change-me') {
 export const signToken = (userId: string) =>
   jwt.sign({}, JWT_SECRET, { subject: userId, expiresIn: '30d' });
 
+export type OrgRole = 'EMPLOYEE' | 'MANAGER' | 'FINANCE_ADMIN';
+
 export interface Ctx {
   userId: string;
-  familyId?: string;
-  role?: 'ADMIN' | 'MEMBER';
+  /** Set by requireOrg, always from the database membership, never from request input. */
+  orgId?: string;
+  memberId?: string;
+  role?: OrgRole;
 }
 
 declare global {
@@ -97,24 +101,29 @@ export const requireAuth = wrap(async (req, res, next) => {
   next();
 });
 
-/** Auth + the caller must belong to an active family. Every family route uses this. */
-export const requireFamily = wrap(async (req, res, next) => {
+/** Auth + the caller must be an active member of an organisation. Every corporate route uses this. */
+export const requireOrg = wrap(async (req, res, next) => {
   await new Promise<void>((resolve, reject) =>
     requireAuth(req, res, (err?: unknown) => (err ? reject(err) : resolve())),
   );
-  const m = await prisma.familyMember.findFirst({
+  const m = await prisma.orgMember.findFirst({
     where: { userId: req.ctx.userId, active: true },
   });
-  if (!m) throw new HttpError(403, 'Create or join a family first');
-  req.ctx.familyId = m.familyId;
+  if (!m) throw new HttpError(403, 'You are not part of an organisation yet');
+  req.ctx.orgId = m.organizationId;
+  req.ctx.memberId = m.id;
   req.ctx.role = m.role;
   next();
 });
 
-export const requireAdmin = wrap(async (req, _res, next) => {
-  if (req.ctx.role !== 'ADMIN') throw new HttpError(403, 'Only the family admin can do this');
-  next();
-});
+/** Deny by default: the caller's role must be one of the listed roles. Use after requireOrg. */
+export const requireRole = (...roles: OrgRole[]) =>
+  wrap(async (req, _res, next) => {
+    if (!req.ctx.role || !roles.includes(req.ctx.role)) {
+      throw new HttpError(403, 'You do not have permission to do this');
+    }
+    next();
+  });
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -133,27 +142,3 @@ export function previousMonth(month: string) {
 }
 
 export const currentMonth = () => new Date().toISOString().slice(0, 7);
-
-/** A category is usable if it is a ready-made one or belongs to this family. */
-export async function assertCategory(familyId: string, categoryId: string) {
-  const c = await prisma.category.findFirst({
-    where: { id: categoryId, OR: [{ familyId: null }, { familyId }] },
-  });
-  if (!c) throw new HttpError(400, 'Unknown category');
-  return c;
-}
-
-/** Over-budget info for one category in the month of `date`, or null. */
-export async function budgetAlert(familyId: string, categoryId: string, date: Date) {
-  const month = date.toISOString().slice(0, 7);
-  const budget = await prisma.budget.findFirst({ where: { familyId, month, categoryId } });
-  if (!budget) return null;
-  const spent = await prisma.expense.aggregate({
-    where: { familyId, categoryId, date: monthRange(month) },
-    _sum: { amountPaise: true },
-  });
-  const used = spent._sum.amountPaise ?? 0;
-  if (used <= budget.amountPaise) return null;
-  const cat = await prisma.category.findUnique({ where: { id: categoryId } });
-  return { category: cat?.name ?? '', overByPaise: used - budget.amountPaise };
-}

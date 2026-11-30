@@ -70,9 +70,55 @@ export const ResetPasswordSchema = z.object({
   newPassword: z.string().min(8, 'Password must be at least 8 characters').max(128),
 });
 
-export const CreateFamilySchema = z.object({ name: z.string().trim().min(2).max(80) });
-export const InviteSchema = z.object({ email: z.string().trim().toLowerCase().email() });
-// Join a family with EITHER the verification code (typed by the person) OR the long token from the email link.
+// ── Organisation, roles, employees ──
+export const OrgRoleSchema = z.enum(['EMPLOYEE', 'MANAGER', 'FINANCE_ADMIN']);
+
+const GSTIN_CHARS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+/** GSTIN: 15 characters, valid shape and valid check character (public algorithm, no policy involved). */
+export function isValidGstin(value: string): boolean {
+  const g = value.trim().toUpperCase();
+  if (!/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(g)) return false;
+  let sum = 0;
+  for (let i = 0; i < 14; i++) {
+    const product = GSTIN_CHARS.indexOf(g[i]) * (i % 2 === 0 ? 1 : 2);
+    sum += Math.floor(product / 36) + (product % 36);
+  }
+  return GSTIN_CHARS[(36 - (sum % 36)) % 36] === g[14];
+}
+export const GstinSchema = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .refine(isValidGstin, { message: 'Enter a valid 15-character GSTIN' });
+
+export const UpdateOrganizationSchema = z
+  .object({
+    name: z.string().trim().min(2).max(120).optional(),
+    legalName: z.string().trim().min(2).max(160).nullable().optional(),
+    gstin: GstinSchema.nullable().optional(),
+    timezone: z.string().trim().min(3).max(60).optional(),
+  })
+  .strict();
+
+export const InviteSchema = z
+  .object({
+    email: z.string().trim().toLowerCase().email(),
+    role: OrgRoleSchema.default('EMPLOYEE'),
+    managerId: z.string().min(1).max(64).nullable().optional(),
+  })
+  .strict();
+
+export const UpdateEmployeeSchema = z
+  .object({
+    role: OrgRoleSchema.optional(),
+    managerId: z.string().min(1).max(64).nullable().optional(),
+    employeeCode: z.string().trim().min(1).max(40).nullable().optional(),
+    active: z.boolean().optional(),
+  })
+  .strict()
+  .refine((v) => Object.keys(v).length > 0, { message: 'Nothing to change' });
+
+// Join an organisation with EITHER the verification code (typed by the person) OR the long token from the email link.
 export const AcceptInviteSchema = z
   .object({
     token: z.string().trim().min(10).max(100).optional(),

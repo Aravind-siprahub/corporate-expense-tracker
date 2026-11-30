@@ -106,7 +106,7 @@ export default function ExpenseHistory() {
   });
 
   const myId = me.data?.user.id;
-  const isAdmin = me.data?.family?.role === 'ADMIN';
+  const isAdmin = me.data?.organization?.role === 'FINANCE_ADMIN';
   const filtered = !!(from || to || categoryId || userId || pay || search);
   const rangeInvalid = !!from && !!to && from > to;
 

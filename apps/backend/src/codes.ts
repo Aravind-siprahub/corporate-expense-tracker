@@ -1,6 +1,6 @@
 import { createHash, randomInt, timingSafeEqual } from 'crypto';
 
-// Short one-time codes people can read out or type: password reset and family invites.
+// Short one-time codes people can read out or type: password reset and employee invites.
 // 8 characters from an alphabet without 0/O/1/I, so they are hard to mix up (about 10^12 combinations).
 // Only a SHA-256 hash is stored; the plain code is shown once (and emailed).
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';

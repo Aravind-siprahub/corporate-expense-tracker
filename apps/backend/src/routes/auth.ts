@@ -101,7 +101,7 @@ auth.post(
     // Welcome email: sent in the background so sign-up never waits on the mail server.
     const welcome = welcomeEmail({ name: user.name, appUrl: WEB_URL });
     void sendMail(user.email, welcome.subject, welcome.text, welcome.html);
-    res.status(201).json({ token: signToken(user.id), user: publicUser(user), family: null });
+    res.status(201).json({ token: signToken(user.id), user: publicUser(user), organization: null });
   }),
 );
 
@@ -115,16 +115,16 @@ auth.post(
     if (!user || !(await bcrypt.compare(body.password, user.passwordHash))) {
       throw new HttpError(401, 'Invalid email or password');
     }
-    res.json({ token: signToken(user.id), user: publicUser(user), family: await familyOf(user.id) });
+    res.json({ token: signToken(user.id), user: publicUser(user), organization: await organizationOf(user.id) });
   }),
 );
 
-async function familyOf(userId: string) {
-  const m = await prisma.familyMember.findFirst({
+async function organizationOf(userId: string) {
+  const m = await prisma.orgMember.findFirst({
     where: { userId, active: true },
-    include: { family: true },
+    include: { organization: true },
   });
-  return m ? { id: m.family.id, name: m.family.name, role: m.role } : null;
+  return m ? { id: m.organization.id, name: m.organization.name, role: m.role, memberId: m.id } : null;
 }
 
 auth.get(
@@ -133,7 +133,7 @@ auth.get(
   wrap(async (req, res) => {
     const user = await prisma.user.findUnique({ where: { id: req.ctx.userId } });
     if (!user) throw new HttpError(401, 'Please log in again', undefined, 'SESSION_EXPIRED');
-    res.json({ user: publicUser(user), family: await familyOf(user.id) });
+    res.json({ user: publicUser(user), organization: await organizationOf(user.id) });
   }),
 );
 

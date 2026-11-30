@@ -134,66 +134,66 @@ export function welcomeEmail(o: { name: string; appUrl: string }): Email {
     body:
       para('Your account is ready. Here is how to get started:') +
       steps([
-        '<strong>Create your family group</strong> (or join one with an invite code).',
-        '<strong>Add your income</strong> and set a monthly budget.',
-        '<strong>Add expenses</strong> from the web or your phone, in under 30 seconds.',
+        '<strong>Join your organisation</strong> with the invite code your finance team sent you.',
+        '<strong>Add an expense</strong> from the web, or send a receipt photo once messaging is set up.',
+        '<strong>Track approval</strong> of your expenses in the app.',
       ]) +
       button('Open Expense Tracker', o.appUrl),
     footer: `You received this because an account was created with this email address.<br>If that wasn't you, you can ignore this message.`,
   });
   const text =
     `Welcome, ${o.name}!\n\nYour account is ready. To get started:\n` +
-    `1. Create your family group (or join one with an invite code).\n` +
-    `2. Add your income and set a monthly budget.\n` +
-    `3. Add expenses from the web or your phone.\n\n` +
+    `1. Join your organisation with the invite code your finance team sent you.\n` +
+    `2. Add an expense from the web.\n` +
+    `3. Track approval of your expenses in the app.\n\n` +
     `Open the app: ${o.appUrl}\n\n` +
     `If you didn't create this account, ignore this email.`;
   return { subject, html, text };
 }
 
-// ── Family invite ───────────────────────────────────────────────────────────
+// ── Employee invite ───────────────────────────────────────────────────────────
 // Joined by typing the code in the app: there is deliberately no one-click button. (`link` is still accepted, for callers
 // that pass it, but it is not shown.)
 
 export function inviteEmail(o: {
   inviter: string;
-  family: string;
+  organization: string;
   email: string;
   link?: string;
   code: string;
 }): Email {
-  const subject = `${o.inviter} invited you to ${o.family} on ${BRAND}`;
+  const subject = `${o.inviter} invited you to ${o.organization} on ${BRAND}`;
   const html = layout({
-    preheader: `Your invite code to join "${o.family}" is ${o.code}.`,
-    title: `You're invited to join ${o.family}!`,
+    preheader: `Your invite code to join "${o.organization}" is ${o.code}.`,
+    title: `You're invited to join ${o.organization}!`,
     body:
       para(
-        `<strong>${esc(o.inviter)}</strong> has invited you to join <strong>${esc(o.family)}</strong> on ${BRAND} to manage your family's income, expenses and budgets together.`,
+        `<strong>${esc(o.inviter)}</strong> has invited you to join <strong>${esc(o.organization)}</strong> on ${BRAND} to submit and approve business expenses.`,
       ) +
       `<p style="margin:8px 0 0;font-size:12px;line-height:18px;font-weight:700;letter-spacing:2px;text-transform:uppercase;color:${MUTED};text-align:center;">Your invite code</p>` +
       codeBox(o.code, true) +
-      `<p style="margin:0 0 12px;font-size:16px;line-height:24px;font-weight:700;color:${INK};">How to join your family</p>` +
+      `<p style="margin:0 0 12px;font-size:16px;line-height:24px;font-weight:700;color:${INK};">How to join your organisation</p>` +
       steps([
         `Open the <strong>${BRAND}</strong> app.`,
         `Create an account or log in using the invited email address (<strong>${esc(o.email)}</strong>).`,
         'Select <strong>Join with an invite code</strong>.',
-        `Enter the invite code to join <strong>${esc(o.family)}</strong>.`,
+        `Enter the invite code to join <strong>${esc(o.organization)}</strong>.`,
       ]) +
       small(`This invite code is valid for 7 days, can only be used once, and works only with ${esc(o.email)}.`),
     footer: `Sent to ${esc(o.email)} because ${esc(o.inviter)} invited you.<br>If you were not expecting this invitation, you can safely ignore this email.`,
   });
   const text = [
-    `You're invited to join ${o.family}!`,
+    `You're invited to join ${o.organization}!`,
     '',
-    `${o.inviter} has invited you to join ${o.family} on ${BRAND} to manage your family's income, expenses and budgets together.`,
+    `${o.inviter} has invited you to join ${o.organization} on ${BRAND} to submit and approve business expenses.`,
     '',
     `Your invite code: ${o.code}`,
     '',
-    'How to join your family:',
+    'How to join your organisation:',
     `1. Open the ${BRAND} app.`,
     `2. Create an account or log in using the invited email address (${o.email}).`,
     '3. Select "Join with an invite code".',
-    `4. Enter the invite code to join ${o.family}.`,
+    `4. Enter the invite code to join ${o.organization}.`,
     '',
     `This invite code is valid for 7 days, can only be used once, and works only with ${o.email}. If you were not expecting this invitation, you can safely ignore this email.`,
   ].join('\n');

@@ -44,16 +44,8 @@ export const router = createBrowserRouter([
         element: <AppLayout />,
         children: [
           { path: 'dashboard', ...page(() => import('./app/(app)/dashboard/page')) },
-          { path: 'expenses', ...page(() => import('./app/(app)/expenses/page')) },
-          { path: 'expenses/new', ...page(() => import('./app/(app)/expenses/new/page')) },
-          { path: 'expenses/:id', ...page(() => import('./app/(app)/expenses/[id]/page')) },
-          { path: 'income', ...page(() => import('./app/(app)/income/page')) },
-          { path: 'budget', ...page(() => import('./app/(app)/budget/page')) },
-          { path: 'categories', ...page(() => import('./app/(app)/categories/page')) },
-          { path: 'reports', ...page(() => import('./app/(app)/reports/page')) },
-          { path: 'family', ...page(() => import('./app/(app)/family/page')) },
+          { path: 'employees', ...page(() => import('./app/(app)/employees/page')) },
           { path: 'settings', ...page(() => import('./app/(app)/settings/page')) },
-          { path: 'more', ...page(() => import('./app/(app)/more/page')) },
         ],
       },
 

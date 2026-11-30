@@ -5,7 +5,6 @@ import { Check, Eye, EyeOff, LogOut, User } from 'lucide-react';
 import { api, setToken } from '../../_lib/api';
 import { Label, Loading, Notice, PageHeader, Panel, btn, btnGhost, input, useMe } from '../../_components/Shell';
 import { SettingsArt } from '../../_components/Illustrations';
-import { PaymentMethods } from '../../_components/PaymentMethods';
 import { InstallPanel } from '../../_components/InstallApp';
 
 function PasswordField({
@@ -46,10 +45,10 @@ export default function Settings() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const me = useMe();
-  const isAdmin = me.data?.family?.role === 'ADMIN';
+  const isAdmin = me.data?.organization?.role === 'FINANCE_ADMIN';
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
-  const [familyName, setFamilyName] = useState('');
+  const [orgName, setOrgName] = useState('');
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [saved, setSaved] = useState(false);
@@ -58,7 +57,7 @@ export default function Settings() {
     if (!me.data) return;
     setName(me.data.user.name);
     setEmail(me.data.user.email);
-    setFamilyName(me.data.family?.name ?? '');
+    setOrgName(me.data.organization?.name ?? '');
   }, [me.data]);
 
   const save = useMutation({
@@ -68,8 +67,8 @@ export default function Settings() {
         email,
         ...(newPassword ? { currentPassword, newPassword } : {}),
       });
-      if (isAdmin && familyName && familyName !== me.data?.family?.name) {
-        await api('PATCH', '/family', { name: familyName });
+      if (isAdmin && orgName && orgName !== me.data?.organization?.name) {
+        await api('PATCH', '/corp/organization', { name: orgName });
       }
     },
     onSuccess: () => {
@@ -77,7 +76,7 @@ export default function Settings() {
       setCurrentPassword('');
       setNewPassword('');
       qc.invalidateQueries({ queryKey: ['me'] });
-      qc.invalidateQueries({ queryKey: ['family'] });
+      qc.invalidateQueries({ queryKey: ['organization'] });
     },
   });
 
@@ -110,8 +109,8 @@ export default function Settings() {
               <input className={input} type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
             </div>
             <div>
-              <Label>Family name{isAdmin ? '' : ' (admin only)'}</Label>
-              <input className={input} value={familyName} onChange={(e) => setFamilyName(e.target.value)} disabled={!isAdmin} />
+              <Label>Organisation name{isAdmin ? '' : ' (finance admin only)'}</Label>
+              <input className={input} value={orgName} onChange={(e) => setOrgName(e.target.value)} disabled={!isAdmin} />
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
@@ -142,13 +141,6 @@ export default function Settings() {
         <InstallPanel />
       </div>
 
-      <div className="mt-8">
-        <h2 className="mb-1 text-lg font-bold tracking-tight text-slate-900">Payment methods</h2>
-        <p className="mb-4 text-sm text-slate-500">
-          Save your cards and bank accounts to pick them quickly when adding an expense. Only you can see them.
-        </p>
-        <PaymentMethods />
-      </div>
     </>
   );
 }

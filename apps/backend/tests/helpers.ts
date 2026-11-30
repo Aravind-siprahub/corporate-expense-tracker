@@ -1,5 +1,6 @@
 // Shared test setup. The tests start the real Express app on a random port and talk to it over HTTP,
-// against the database in DATABASE_URL, using freshly created users that are deleted afterwards.
+// against the database in DATABASE_URL (the local corporate Postgres), using freshly created users and
+// organisations that are deleted afterwards. (Audit log rows stay: the table is insert-only by design.)
 //
 // Run:  corepack yarn workspace @repo/backend test
 import type { Server } from 'http';
@@ -16,34 +17,39 @@ process.env.JWT_SECRET ||= randomBytes(24).toString('base64');
 process.env.PAYMENT_ENCRYPTION_KEY ||= randomBytes(32).toString('base64');
 
 export type Api = { status: number; body: any; headers: Headers };
+export type Role = 'EMPLOYEE' | 'MANAGER' | 'FINANCE_ADMIN';
 
 export interface TestUser {
   id: string;
   token: string;
   email: string;
   password: string;
+  /** Set once the user belongs to an organisation. */
+  memberId?: string;
+  orgId?: string;
 }
 
 export interface Ctx {
   baseUrl: string;
   prisma: any;
-  categoryId: string;
   call: (method: string, path: string, token?: string | null, body?: unknown) => Promise<Api>;
   register: (name: string) => Promise<TestUser>;
-  createFamily: (user: TestUser, name: string) => Promise<void>;
-  join: (admin: TestUser, member: TestUser) => Promise<void>;
+  /** Creates an organisation directly in the database (there is no self-service sign-up) with `admin` as finance admin. */
+  createOrg: (admin: TestUser, name: string) => Promise<string>;
+  /** Adds `user` to the admin's organisation through the real invite flow. */
+  addMember: (admin: TestUser, user: TestUser, role: Role, managerId?: string | null) => Promise<void>;
   close: () => Promise<void>;
 }
 
 export async function startApp(): Promise<Ctx> {
-  const { app, ensureDefaultCategories } = await import('../src/index');
+  const { app } = await import('../src/index');
   const prisma = (await import('@repo/db')).default;
-  await ensureDefaultCategories();
   const server: Server = await new Promise((resolve) => {
     const s = app.listen(0, () => resolve(s));
   });
   const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const createdUserIds: string[] = [];
+  const createdOrgIds: string[] = [];
   const stamp = `${Date.now().toString(36)}${randomBytes(3).toString('hex')}`;
   let n = 0;
 
@@ -67,7 +73,7 @@ export async function startApp(): Promise<Ctx> {
   };
 
   const register: Ctx['register'] = async (name) => {
-    const email = `pmtest-${stamp}-${++n}@example.test`;
+    const email = `corptest-${stamp}-${++n}@example.test`;
     const password = `Test-Pass-${randomBytes(4).toString('hex')}`;
     const r = await call('POST', '/auth/register', null, { name, email, password });
     if (r.status !== 201) throw new Error(`register failed: ${JSON.stringify(r.body)}`);
@@ -75,36 +81,34 @@ export async function startApp(): Promise<Ctx> {
     return { id: r.body.user.id, token: r.body.token, email, password };
   };
 
-  const createFamily: Ctx['createFamily'] = async (user, name) => {
-    const r = await call('POST', '/family', user.token, { name });
-    if (r.status !== 201) throw new Error(`create family failed: ${JSON.stringify(r.body)}`);
+  const createOrg: Ctx['createOrg'] = async (admin, name) => {
+    const org = await prisma.organization.create({
+      data: { name, members: { create: { userId: admin.id, role: 'FINANCE_ADMIN' } } },
+      include: { members: true },
+    });
+    createdOrgIds.push(org.id);
+    admin.orgId = org.id;
+    admin.memberId = org.members[0].id;
+    return org.id;
   };
 
-  const join: Ctx['join'] = async (admin, member) => {
-    const inv = await call('POST', '/family/invites', admin.token, { email: member.email });
-    const acc = await call('POST', '/invites/accept', member.token, { code: inv.body.code });
+  const addMember: Ctx['addMember'] = async (admin, user, role, managerId) => {
+    const inv = await call('POST', '/corp/employees/invite', admin.token, { email: user.email, role, managerId });
+    if (inv.status !== 201) throw new Error(`invite failed: ${JSON.stringify(inv.body)}`);
+    const acc = await call('POST', '/corp/invites/accept', user.token, { code: inv.body.code });
     if (acc.status !== 200) throw new Error(`join failed: ${JSON.stringify(acc.body)}`);
+    user.memberId = acc.body.memberId;
+    user.orgId = acc.body.id;
   };
-
-  const category = await prisma.category.findFirstOrThrow({ where: { familyId: null } });
 
   const close = async () => {
-    // Remove everything the tests created, children before parents.
-    const memberships = await prisma.familyMember.findMany({ where: { userId: { in: createdUserIds } } });
-    const familyIds = [...new Set(memberships.map((m: { familyId: string }) => m.familyId))];
-    await prisma.expense.deleteMany({ where: { userId: { in: createdUserIds } } });
-    await prisma.savedPaymentMethod.deleteMany({ where: { userId: { in: createdUserIds } } });
-    await prisma.income.deleteMany({ where: { familyId: { in: familyIds } } });
-    await prisma.budget.deleteMany({ where: { familyId: { in: familyIds } } });
-    await prisma.invite.deleteMany({ where: { familyId: { in: familyIds } } });
+    // Removing an organisation removes its members and invites; users can then be removed.
+    await prisma.organization.deleteMany({ where: { id: { in: createdOrgIds } } });
     await prisma.passwordReset.deleteMany({ where: { userId: { in: createdUserIds } } });
-    await prisma.familyMember.deleteMany({ where: { familyId: { in: familyIds } } });
-    await prisma.category.deleteMany({ where: { familyId: { in: familyIds } } });
-    await prisma.family.deleteMany({ where: { id: { in: familyIds } } });
     await prisma.user.deleteMany({ where: { id: { in: createdUserIds } } });
     await new Promise<void>((r) => server.close(() => r()));
     await prisma.$disconnect();
   };
 
-  return { baseUrl, prisma, categoryId: category.id, call, register, createFamily, join, close };
+  return { baseUrl, prisma, call, register, createOrg, addMember, close };
 }

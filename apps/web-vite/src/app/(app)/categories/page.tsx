@@ -26,7 +26,7 @@ const examples: Record<string, string> = {
 export default function Categories() {
   const qc = useQueryClient();
   const me = useMe();
-  const isAdmin = me.data?.family?.role === 'ADMIN';
+  const isAdmin = me.data?.organization?.role === 'FINANCE_ADMIN';
   const [name, setName] = useState('');
   const list = useQuery({ queryKey: ['categories'], queryFn: () => api<Category[]>('GET', '/categories') });
   const refresh = () => qc.invalidateQueries({ queryKey: ['categories'] });

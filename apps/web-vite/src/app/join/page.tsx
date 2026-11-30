@@ -12,7 +12,7 @@ export default function Join() {
     const email = sp.get('email') ?? '';
     if (token) {
       try {
-        sessionStorage.setItem('fet_invite', token);
+        sessionStorage.setItem('corp_invite', token);
       } catch {
         /* storage unavailable */
       }
