@@ -45,6 +45,8 @@ export function ExpenseForm({
   error,
   allowDraft = true,
   submitLabel = 'Submit for approval',
+  secondaryLabel = 'Save as draft',
+  hints,
   onSave,
   onCancel,
 }: {
@@ -55,6 +57,9 @@ export function ExpenseForm({
   error: unknown;
   allowDraft?: boolean;
   submitLabel?: string;
+  secondaryLabel?: string;
+  /** Short notes shown under fields the AI cannot know (for example the business purpose). */
+  hints?: { purpose?: string; paidBy?: string };
   onSave: (v: ExpenseValues, submit: boolean) => void;
   onCancel: () => void;
 }) {
@@ -176,6 +181,7 @@ export function ExpenseForm({
               </option>
             ))}
           </select>
+          {hints?.paidBy && <p className="mt-1 text-xs text-amber-700">{hints.paidBy}</p>}
         </div>
         {((accounts.data?.length ?? 0) > 0 || initial?.glAccountId) && (
           <div className="sm:col-span-2">
@@ -205,6 +211,7 @@ export function ExpenseForm({
         <div className="sm:col-span-2">
           <Label>Business purpose</Label>
           <textarea className={input} rows={2} value={purpose} onChange={(e) => setPurpose(e.target.value)} required minLength={3} maxLength={300} placeholder="e.g. Client meeting at Pune office" />
+          {hints?.purpose && <p className="mt-1 text-xs text-amber-700">{hints.purpose}</p>}
         </div>
       </div>
 
@@ -239,7 +246,7 @@ export function ExpenseForm({
         </button>
         {allowDraft && (
           <button type="button" className={btnGhost} disabled={busy} onClick={save(false)}>
-            Save as draft
+            {secondaryLabel}
           </button>
         )}
         <button type="button" className={btnGhost} disabled={busy} onClick={onCancel}>

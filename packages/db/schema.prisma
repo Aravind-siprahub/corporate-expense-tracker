@@ -1,7 +1,7 @@
 // Corporate Expense Tracker schema (see Corporate_Expense_Tracker_PRD.md).
 // Money is stored as integer minor units (paise) so totals never drift.
 // Phase 3+4: users, organisations, members with roles and a manager hierarchy, invites, audit log.
-// Phase 5: expenses. Phase 6: chart of accounts. Phase 7: expense policies. Phase 8: approvals. Phase 9: receipts & AI.
+// Phase 5: expenses. Phase 6: chart of accounts. Phase 7: expense policies. Phase 8: approvals. Phase 9: receipts & AI. Phase 10: confirmation and corrections.
 
 generator client {
   provider = "prisma-client-js"
@@ -223,6 +223,8 @@ model Expense {
   aiConfidence     Float?
   fieldConfidence  Json?
   aiExtractedJson  Json?
+  // Filled when the employee confirms an AI-read expense: which fields they had to correct (see aiCorrections.ts).
+  aiCorrections    Json?
   submittedAt      DateTime?
   createdAt        DateTime       @default(now())
   updatedAt        DateTime       @updatedAt

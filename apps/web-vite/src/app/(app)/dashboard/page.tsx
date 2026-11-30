@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { Building2, Camera } from 'lucide-react';
+import { Building2, Camera, Sparkles } from 'lucide-react';
 import { api } from '../../_lib/api';
 import { ROLE_LABEL } from '../../_lib/types';
 import { Loading, Notice, PageHeader, Panel, btn, btnGhost, useMe } from '../../_components/Shell';
@@ -14,7 +14,39 @@ interface Org {
   timezone: string;
 }
 
-// Home screen. Expense submission and approvals arrive in the next phases; for now it shows who you are signed in as.
+interface Accuracy {
+  confirmed: number;
+  untouched: number;
+  perField: Record<string, { compared: number; unchanged: number; pct: number | null }>;
+  account: { suggested: number; accepted: number; pct: number | null };
+}
+const FIELD_LABEL: Record<string, string> = { merchant: 'Merchant', expenseDate: 'Date', amountMinor: 'Amount', supplierGstin: 'GSTIN' };
+
+/** For finance: how often employees had to correct what the AI read. This is the evidence for the pilot. */
+function AiAccuracy() {
+  const q = useQuery({ queryKey: ['ai-accuracy'], queryFn: () => api<Accuracy>('GET', '/corp/ai/accuracy') });
+  if (!q.data || q.data.confirmed === 0) return null;
+  const a = q.data;
+  return (
+    <Panel title="How accurate is the AI?" icon={Sparkles} tone="purple" className="mt-5 max-w-xl">
+      <p className="mb-3 text-xs text-slate-500">
+        From {a.confirmed} receipt{a.confirmed === 1 ? '' : 's'} that employees confirmed. {a.untouched} needed no correction.
+      </p>
+      <dl className="grid grid-cols-2 gap-y-1.5 text-sm">
+        {Object.entries(FIELD_LABEL).map(([k, label]) => (
+          <div key={k} className="contents">
+            <dt className="text-slate-500">{label} correct</dt>
+            <dd className="font-medium text-slate-800">{a.perField[k]?.pct == null ? 'not read yet' : `${a.perField[k].pct}%`}</dd>
+          </div>
+        ))}
+        <dt className="text-slate-500">Account suggestion accepted</dt>
+        <dd className="font-medium text-slate-800">{a.account.pct == null ? 'none suggested' : `${a.account.pct}%`}</dd>
+      </dl>
+    </Panel>
+  );
+}
+
+// Home screen: who you are signed in as, your organisation, and shortcuts to add an expense.
 export default function Home() {
   const me = useMe();
   const org = useQuery({ queryKey: ['organization'], queryFn: () => api<Org>('GET', '/corp/organization') });
@@ -56,6 +88,7 @@ export default function Home() {
           </dl>
         </Panel>
       )}
+      {m?.role === 'FINANCE_ADMIN' && <AiAccuracy />}
       <p className="mt-6 max-w-xl text-sm text-slate-500">
         Expenses you submit are reviewed by your manager, or by the finance team when you have none.
       </p>

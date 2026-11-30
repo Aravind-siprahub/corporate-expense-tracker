@@ -124,19 +124,38 @@ export default function ExpenseDetailPage() {
         </div>
       )}
 
+      {mine && e.status === 'NEEDS_CONFIRMATION' && (
+        <p className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+          We filled this in from your receipt. It has <strong>not</strong> been sent for approval. Please check it, then confirm.
+        </p>
+      )}
       {mine && (
         <div className="mb-5 flex flex-wrap gap-3">
-          {(e.status === 'DRAFT' || e.status === 'NEEDS_CONFIRMATION' || e.status === 'NEEDS_CLARIFICATION') && (
+          {e.status === 'NEEDS_CONFIRMATION' && (
+            <>
+              <Link to={`/expenses/${e.id}/confirm`} className={btn}>
+                <CheckCircle2 size={16} /> Review and confirm
+              </Link>
+              <button
+                className={btnGhost}
+                disabled={remove.isPending}
+                onClick={() => window.confirm('Discard this expense? The receipt stays saved, and you can start again from it.') && remove.mutate()}
+              >
+                <Trash2 size={16} /> Discard
+              </button>
+            </>
+          )}
+          {(e.status === 'DRAFT' || e.status === 'NEEDS_CLARIFICATION') && (
             <button className={btn} disabled={submit.isPending} onClick={() => submit.mutate()}>
-              <Send size={16} /> {e.status === 'NEEDS_CONFIRMATION' ? 'Confirm and submit for approval' : 'Submit for approval'}
+              <Send size={16} /> Submit for approval
             </button>
           )}
-          {EDITABLE.includes(e.status) && (
+          {EDITABLE.includes(e.status) && e.status !== 'NEEDS_CONFIRMATION' && (
             <Link to={`/expenses/${e.id}/edit`} className={btnGhost}>
               <Pencil size={16} /> Edit
             </Link>
           )}
-          {e.status !== 'DRAFT' && EDITABLE.includes(e.status) && (
+          {e.status !== 'DRAFT' && e.status !== 'NEEDS_CONFIRMATION' && EDITABLE.includes(e.status) && (
             <button
               className={btnGhost}
               disabled={withdraw.isPending}

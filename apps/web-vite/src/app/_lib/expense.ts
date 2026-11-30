@@ -70,9 +70,12 @@ export interface ExpenseRow {
   sourceChannel: string;
   aiConfidence?: number | null;
   fieldConfidence?: Record<string, number> | null;
+  /** What the AI read, kept separate from what the employee confirmed. */
+  aiExtractedJson?: unknown;
   receipts?: ReceiptSummary[];
   submittedAt: string | null;
   createdAt: string;
+  updatedAt: string;
   submitter: { id: string; name: string; email: string };
 }
 
@@ -101,6 +104,8 @@ export const ACTION_LABEL: Record<string, string> = {
   'expense.updated': 'Edited',
   'expense.submitted': 'Submitted for approval',
   'expense.withdrawn': 'Withdrawn',
+  'expense.confirmed': 'Confirmed the details',
+  'expense.discarded': 'Discarded',
   'expense.routed': 'Sent for approval',
   'expense.approved': 'Approved',
   'expense.rejected': 'Rejected',

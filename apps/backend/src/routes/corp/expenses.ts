@@ -16,6 +16,7 @@ import { assertNotBlocked, checkExpense, publicViolation, replaceViolations } fr
 import type { Evaluation } from '../../policyEngine';
 import { applyRouting, notifyRouted } from '../../approvalService';
 import { canDecide, type Route } from '../../approvalRouting';
+import { computeCorrections } from '../../aiCorrections';
 import { canEdit, canTransition, keyFieldsChanged, statusAfterEdit, type ExpenseStatus } from '../../expenseState';
 
 export const expenses = Router();
@@ -566,14 +567,45 @@ async function transition(req: Request, id: string, to: ExpenseStatus, action: s
     );
     assertNotBlocked(evaluation);
   }
+  // Confirming an expense the AI filled in: record what the employee had to correct (the AI's own values are kept untouched).
+  const corrections =
+    current.status === 'NEEDS_CONFIRMATION' && to === 'PENDING_APPROVAL'
+      ? computeCorrections(current.aiExtractedJson, {
+          merchant: current.merchant,
+          expenseDate: dayString(current.expenseDate),
+          amountMinor: current.amountMinor,
+          supplierGstin: current.supplierGstin,
+          invoiceNumber: current.invoiceNumber,
+          taxCgstMinor: current.taxCgstMinor,
+          taxSgstMinor: current.taxSgstMinor,
+          taxIgstMinor: current.taxIgstMinor,
+          taxTotalMinor: current.taxTotalMinor,
+          accountCode: current.glAccount?.code ?? null,
+        })
+      : null;
   let plan: Route | null = null;
   const result = await prisma.$transaction(async (tx) => {
     const r = await tx.expense.updateMany({
       where: { id, organizationId: orgId, status: current.status },
-      data: { status: to, ...(to === 'PENDING_APPROVAL' ? { submittedAt: new Date() } : {}) },
+      data: {
+        status: to,
+        ...(to === 'PENDING_APPROVAL' ? { submittedAt: new Date() } : {}),
+        ...(corrections ? { aiCorrections: corrections as unknown as Prisma.InputJsonValue } : {}),
+      },
     });
     if (!r.count) throw new HttpError(409, 'This expense changed. Reload and try again.');
     if (evaluation) await replaceViolations(tx, orgId, id, evaluation);
+    if (corrections) {
+      await audit(tx, {
+        orgId,
+        actorId: req.ctx.memberId,
+        action: 'expense.confirmed',
+        entityType: 'Expense',
+        entityId: id,
+        after: { correctedFields: corrections.corrected.map((c) => c.field), accountAccepted: corrections.account.accepted },
+        ip: clientIp(req),
+      });
+    }
     await audit(tx, {
       orgId,
       actorId: req.ctx.memberId,
@@ -619,14 +651,19 @@ expenses.delete(
     const orgId = req.ctx.orgId!;
     const current = await loadVisible(req, req.params.id);
     assertOwner(req, current);
-    if (current.status !== 'DRAFT') throw new HttpError(409, 'Only a draft can be deleted. Withdraw submitted expenses instead.');
+    // A draft, or an AI-read expense that has not been confirmed yet ("discard"), can be removed. Anything submitted is
+    // withdrawn instead so the history stays. A discarded expense's receipt stays stored, unlinked.
+    if (current.status !== 'DRAFT' && current.status !== 'NEEDS_CONFIRMATION') {
+      throw new HttpError(409, 'Only a draft or an unconfirmed expense can be deleted. Withdraw submitted expenses instead.');
+    }
+    const discard = current.status === 'NEEDS_CONFIRMATION';
     await prisma.$transaction(async (tx) => {
-      const r = await tx.expense.deleteMany({ where: { id: current.id, organizationId: orgId, status: 'DRAFT' } });
+      const r = await tx.expense.deleteMany({ where: { id: current.id, organizationId: orgId, status: current.status } });
       if (!r.count) throw new HttpError(409, 'This expense changed. Reload and try again.');
       await audit(tx, {
         orgId,
         actorId: req.ctx.memberId,
-        action: 'expense.deleted',
+        action: discard ? 'expense.discarded' : 'expense.deleted',
         entityType: 'Expense',
         entityId: current.id,
         before: snapshot(current),

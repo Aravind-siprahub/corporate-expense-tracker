@@ -78,6 +78,17 @@ export default function ScanReceiptPage() {
       const uploaded = await apiUpload<UploadReceiptResponse>('/corp/receipts', fd);
       setBusyStage('extracting');
       const ext = await api<ExtractionResponse>('GET', `/corp/receipts/${uploaded.id}/extraction`);
+      // A readable receipt goes straight to the confirmation screen. An unreadable one stays here for manual entry.
+      if (ext.status === 'DONE' && ext.fields?.amountMinor) {
+        try {
+          const created = await api<ExpenseRow>('POST', '/corp/expenses/from-receipt', { receiptId: ext.id });
+          qc.invalidateQueries({ queryKey: ['expenses'] });
+          navigate(`/expenses/${created.id}/confirm`, { replace: true });
+          return;
+        } catch {
+          /* fall through: show the form so the employee can fix what stopped it */
+        }
+      }
       setExtraction(ext);
     } catch (err) {
       setUploadError(err);
@@ -107,7 +118,7 @@ export default function ScanReceiptPage() {
       }),
     onSuccess: (created) => {
       qc.invalidateQueries({ queryKey: ['expenses'] });
-      navigate(`/expenses/${created.id}`, { replace: true });
+      navigate(`/expenses/${created.id}/confirm`, { replace: true });
     },
   });
 
@@ -277,7 +288,7 @@ export default function ScanReceiptPage() {
               tone="purple"
             >
               <p className="mb-4 text-xs text-slate-500">
-                Saving creates an expense awaiting your confirmation (it is not sent for approval until you confirm and submit it).
+                Next you will confirm the details. Nothing is sent for approval until you do.
               </p>
               <ExpenseForm
                 key={`${extraction.id}-${extraction.status}-${extraction.overallConfidence ?? 'na'}`}
