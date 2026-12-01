@@ -1,464 +1,549 @@
-import { useState, type ReactNode } from 'react';
-import { Alert, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
-import {
-  Banknote,
-  Check,
-  CreditCard,
-  Landmark,
-  Smartphone,
-  Star,
-  type LucideIcon,
-} from 'lucide-react-native';
+import { useState } from 'react';
+import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api } from '../lib/api';
+import { ChevronDown, ChevronUp } from 'lucide-react-native';
+import { ApiError, api } from '../lib/api';
 import {
   dateString,
   formatAmountInput,
-  inr,
   toPaise,
   toRupeesText,
 } from '../lib/format';
-import type { Category, Expense } from '../lib/types';
-import { categoryVisual } from '../categoryIcons';
+import {
+  EDITABLE_STATUSES,
+  PAYMENT_LABEL,
+  toMinorOptional,
+  type ExpenseDetail,
+  type ExpenseRow,
+  type GlAccount,
+} from '../lib/types';
+import { ViolationList } from '../CorpWidgets';
 import {
   Btn,
   Chip,
   DateField,
   Field,
-  IconTile,
   Loading,
   Notice,
   Panel,
   Screen,
-  TONES,
   colors,
   useMe,
 } from '../ui';
-import { useSavedMethods } from '../PaymentMethods';
 
-const methods: { value: string; label: string; icon: LucideIcon }[] = [
-  { value: 'CASH', label: 'Cash', icon: Banknote },
-  { value: 'UPI', label: 'UPI', icon: Smartphone },
-  { value: 'CARD', label: 'Card', icon: CreditCard },
-  { value: 'BANK_TRANSFER', label: 'Bank Transfer', icon: Landmark },
-];
+export const LOW_CONFIDENCE_THRESHOLD = 0.75;
 
-/** Which kind of saved method a payment method can use (Cash and UPI use none). */
-const savedKind = (method: string): 'CARD' | 'BANK' | null =>
-  method === 'CARD' ? 'CARD' : method === 'BANK_TRANSFER' ? 'BANK' : null;
+export interface ExpenseValues {
+  merchant: string;
+  expenseDate: string;
+  amountMinor: number;
+  paymentMethod: string;
+  glAccountId: string | null;
+  businessPurpose: string;
+  projectRef: string | null;
+  supplierGstin: string | null;
+  invoiceNumber: string | null;
+  taxCgstMinor: number | null;
+  taxSgstMinor: number | null;
+  taxIgstMinor: number | null;
+  taxTotalMinor: number | null;
+}
 
-const Label = ({ children }: { children: string }) => (
-  <Text className="mb-1.5 text-xs font-medium text-slate-500">{children}</Text>
-);
+const blankToNull = (v: string) => v.trim() || null;
+const taxText = (v: number | null | undefined) => (v == null ? '' : toRupeesText(v));
 
-function SavedOption({
-  on,
-  onPress,
-  icon: Icon,
-  children,
-}: {
-  on: boolean;
-  onPress: () => void;
-  icon?: LucideIcon;
-  children: ReactNode;
-}) {
+function ConfidencePill({ score }: { score?: number }) {
+  if (score === undefined || score >= LOW_CONFIDENCE_THRESHOLD) return null;
+  const pct = Math.round(score * 100);
   return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="radio"
-      accessibilityState={{ selected: on }}
-      className={`flex-row items-center gap-2.5 rounded-lg border px-3 py-2.5 ${on ? 'border-primary-500 bg-white' : 'border-transparent bg-white/60'}`}
-    >
-      <View
-        className={`h-4 w-4 items-center justify-center rounded-full border ${on ? 'border-primary-600 bg-primary-600' : 'border-slate-300'}`}
-      >
-        {on && <Check color={colors.white} size={11} strokeWidth={3} />}
+    <View className="ml-2 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5">
+      <Text className="text-[10px] font-semibold text-amber-800">
+        Check ({pct}%)
+      </Text>
+    </View>
+  );
+}
+
+function LabelRow({ text, score }: { text: string; score?: number }) {
+  return (
+    <View className="mb-1.5 flex-row items-center">
+      <Text className="text-xs font-medium text-slate-500">{text}</Text>
+      <ConfidencePill score={score} />
+    </View>
+  );
+}
+
+export function CorporateExpenseForm({
+  initial,
+  fieldConfidence,
+  suggestedAccountNote,
+  hints,
+  allowDraft = true,
+  submitLabel = 'Submit for approval',
+  secondaryLabel = 'Save as draft',
+  busy,
+  error,
+  onSave,
+  onCancel,
+}: {
+  initial?: Partial<ExpenseRow>;
+  fieldConfidence?: Record<string, number> | null;
+  suggestedAccountNote?: string | null;
+  hints?: { purpose?: string; paidBy?: string };
+  allowDraft?: boolean;
+  submitLabel?: string;
+  secondaryLabel?: string;
+  busy: boolean;
+  error?: unknown;
+  onSave: (values: ExpenseValues, submit: boolean) => void;
+  onCancel: () => void;
+}) {
+  const [merchant, setMerchant] = useState(initial?.merchant ?? '');
+  const [date, setDate] = useState(initial?.expenseDate ?? dateString());
+  const [amount, setAmount] = useState(
+    initial?.amountMinor != null ? toRupeesText(initial.amountMinor) : '',
+  );
+  const [method, setMethod] = useState(initial?.paymentMethod ?? 'UPI');
+  const [accountId, setAccountId] = useState(initial?.glAccountId ?? '');
+  const [purpose, setPurpose] = useState(initial?.businessPurpose ?? '');
+  const [project, setProject] = useState(initial?.projectRef ?? '');
+  const [gstin, setGstin] = useState(initial?.supplierGstin ?? '');
+  const [invoice, setInvoice] = useState(initial?.invoiceNumber ?? '');
+  const [cgst, setCgst] = useState(taxText(initial?.taxCgstMinor));
+  const [sgst, setSgst] = useState(taxText(initial?.taxSgstMinor));
+  const [igst, setIgst] = useState(taxText(initial?.taxIgstMinor));
+  const [total, setTotal] = useState(taxText(initial?.taxTotalMinor));
+  const [localError, setLocalError] = useState<string | null>(null);
+
+  const hasInitialGst = !!(
+    initial &&
+    (initial.supplierGstin ||
+      initial.invoiceNumber ||
+      initial.taxTotalMinor != null ||
+      (fieldConfidence?.supplierGstin !== undefined &&
+        fieldConfidence.supplierGstin < LOW_CONFIDENCE_THRESHOLD))
+  );
+  const [showGst, setShowGst] = useState(hasInitialGst);
+
+  const accounts = useQuery({
+    queryKey: ['accounts', 'active'],
+    queryFn: () => api<GlAccount[]>('GET', '/corp/accounts?active=true'),
+  });
+
+  const build = (): ExpenseValues | null => {
+    if (merchant.trim().length < 2) {
+      setLocalError('Enter the merchant name (at least 2 characters).');
+      return null;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date.trim())) {
+      setLocalError('Enter the date of the expense as YYYY-MM-DD.');
+      return null;
+    }
+    if (!method) {
+      setLocalError('Choose how this was paid.');
+      return null;
+    }
+    const paise = toPaise(amount);
+    if (paise == null) {
+      setLocalError('Enter an amount greater than zero.');
+      return null;
+    }
+    if (purpose.trim().length < 3) {
+      setLocalError('Enter the business purpose (at least 3 characters).');
+      return null;
+    }
+    const tax = [cgst, sgst, igst, total].map(toMinorOptional);
+    if (tax.some((t) => t === undefined)) {
+      setLocalError('Tax amounts must be numbers, zero or more.');
+      return null;
+    }
+    setLocalError(null);
+    return {
+      merchant: merchant.trim(),
+      expenseDate: date.trim(),
+      amountMinor: paise,
+      paymentMethod: method,
+      glAccountId: accountId || null,
+      businessPurpose: purpose.trim(),
+      projectRef: blankToNull(project),
+      supplierGstin: blankToNull(gstin)?.toUpperCase() ?? null,
+      invoiceNumber: blankToNull(invoice),
+      taxCgstMinor: tax[0] as number | null,
+      taxSgstMinor: tax[1] as number | null,
+      taxIgstMinor: tax[2] as number | null,
+      taxTotalMinor: tax[3] as number | null,
+    };
+  };
+
+  const triggerSave = (submit: boolean) => {
+    const v = build();
+    if (v) onSave(v, submit);
+  };
+
+  return (
+    <View className="gap-4">
+      <Notice error={localError ? new Error(localError) : error} />
+
+      <View>
+        <LabelRow text="Merchant" score={fieldConfidence?.merchant} />
+        <Field
+          value={merchant}
+          onChangeText={setMerchant}
+          placeholder="e.g. Taxi Co"
+          maxLength={120}
+        />
       </View>
-      {Icon && <Icon size={16} color={colors.faint} />}
-      {children}
-    </Pressable>
+
+      <View>
+        <LabelRow text="Amount (₹)" score={fieldConfidence?.amountMinor} />
+        <View className="flex-row items-center rounded-xl border border-slate-200 bg-white px-3.5">
+          <Text className="text-lg font-semibold text-slate-400">₹</Text>
+          <TextInput
+            className="flex-1 py-3 pl-2 text-lg font-semibold text-slate-900"
+            value={amount}
+            onChangeText={(t) => setAmount(formatAmountInput(t))}
+            keyboardType="decimal-pad"
+            placeholder="0"
+            placeholderTextColor={colors.faint}
+            accessibilityLabel="Amount in rupees"
+          />
+        </View>
+      </View>
+
+      <View>
+        <LabelRow text="Date" score={fieldConfidence?.expenseDate} />
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ gap: 8, paddingBottom: 8 }}
+        >
+          <Chip
+            label="Today"
+            active={date === dateString()}
+            onPress={() => setDate(dateString())}
+          />
+          <Chip
+            label="Yesterday"
+            active={date === dateString(-1)}
+            onPress={() => setDate(dateString(-1))}
+          />
+        </ScrollView>
+        <DateField
+          value={date}
+          onChange={setDate}
+          maximumDate={new Date()}
+          placeholder="Select date"
+        />
+      </View>
+
+      <View>
+        <LabelRow text="Paid by" />
+        <View className="flex-row flex-wrap gap-2">
+          {Object.entries(PAYMENT_LABEL).map(([k, label]) => (
+            <Chip
+              key={k}
+              label={label}
+              active={method === k}
+              onPress={() => setMethod(k)}
+            />
+          ))}
+        </View>
+        {hints?.paidBy ? (
+          <Text className="mt-1 text-xs text-slate-500">{hints.paidBy}</Text>
+        ) : null}
+      </View>
+
+      {((accounts.data?.length ?? 0) > 0 || initial?.glAccountId) && (
+        <View>
+          <LabelRow text="Account (optional)" />
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ gap: 8 }}
+          >
+            <Chip
+              label="Not chosen"
+              active={!accountId}
+              onPress={() => setAccountId('')}
+            />
+            {initial?.glAccount &&
+              !accounts.data?.some((a) => a.id === initial.glAccount!.id) && (
+                <Chip
+                  label={`${initial.glAccount.code} ${initial.glAccount.name} (inactive)`}
+                  active={accountId === initial.glAccount.id}
+                  onPress={() => setAccountId(initial.glAccount!.id)}
+                />
+              )}
+            {(accounts.data ?? []).map((a) => (
+              <Chip
+                key={a.id}
+                label={`${a.code} ${a.name}`}
+                active={accountId === a.id}
+                onPress={() => setAccountId(a.id)}
+              />
+            ))}
+          </ScrollView>
+          {suggestedAccountNote ? (
+            <Text className="mt-1.5 text-xs text-primary-700">
+              {suggestedAccountNote}
+            </Text>
+          ) : null}
+        </View>
+      )}
+
+      <View>
+        <LabelRow text="Business purpose" />
+        <Field
+          value={purpose}
+          onChangeText={setPurpose}
+          placeholder="e.g. Client meeting at Pune office"
+          maxLength={300}
+          multiline
+        />
+        {hints?.purpose ? (
+          <Text className="mt-1 text-xs text-amber-700">{hints.purpose}</Text>
+        ) : null}
+      </View>
+
+      <Field
+        label="Project or client (optional)"
+        value={project}
+        onChangeText={setProject}
+        placeholder="e.g. PRJ-204"
+        maxLength={80}
+      />
+
+      <View className="rounded-xl border border-slate-200 bg-slate-50/60 p-3">
+        <Pressable
+          onPress={() => setShowGst((v) => !v)}
+          accessibilityRole="button"
+          className="flex-row items-center justify-between py-1"
+        >
+          <Text className="text-sm font-semibold text-slate-700">
+            GST details (optional)
+          </Text>
+          {showGst ? (
+            <ChevronUp size={18} color={colors.muted} />
+          ) : (
+            <ChevronDown size={18} color={colors.muted} />
+          )}
+        </Pressable>
+
+        {showGst && (
+          <View className="mt-3 gap-3">
+            <View>
+              <LabelRow text="Supplier GSTIN (15 characters)" score={fieldConfidence?.supplierGstin} />
+              <Field
+                value={gstin}
+                onChangeText={(t) => setGstin(t.toUpperCase())}
+                autoCapitalize="characters"
+                autoCorrect={false}
+                maxLength={15}
+                placeholder="27AAPFU0939F1ZV"
+              />
+            </View>
+            <View>
+              <LabelRow text="Invoice number" score={fieldConfidence?.invoiceNumber} />
+              <Field
+                value={invoice}
+                onChangeText={setInvoice}
+                maxLength={60}
+                placeholder="INV-2026-01"
+              />
+            </View>
+            <View className="flex-row gap-3">
+              <View className="flex-1">
+                <LabelRow text="CGST (₹)" score={fieldConfidence?.taxCgstMinor} />
+                <Field
+                  value={cgst}
+                  onChangeText={(t) => setCgst(formatAmountInput(t))}
+                  keyboardType="decimal-pad"
+                  placeholder="0"
+                />
+              </View>
+              <View className="flex-1">
+                <LabelRow text="SGST (₹)" score={fieldConfidence?.taxSgstMinor} />
+                <Field
+                  value={sgst}
+                  onChangeText={(t) => setSgst(formatAmountInput(t))}
+                  keyboardType="decimal-pad"
+                  placeholder="0"
+                />
+              </View>
+            </View>
+            <View className="flex-row gap-3">
+              <View className="flex-1">
+                <LabelRow text="IGST (₹)" score={fieldConfidence?.taxIgstMinor} />
+                <Field
+                  value={igst}
+                  onChangeText={(t) => setIgst(formatAmountInput(t))}
+                  keyboardType="decimal-pad"
+                  placeholder="0"
+                />
+              </View>
+              <View className="flex-1">
+                <LabelRow text="Total tax (₹)" score={fieldConfidence?.taxTotalMinor} />
+                <Field
+                  value={total}
+                  onChangeText={(t) => setTotal(formatAmountInput(t))}
+                  keyboardType="decimal-pad"
+                  placeholder="0"
+                />
+              </View>
+            </View>
+            <Text className="text-xs text-slate-500">
+              Use CGST and SGST for same-state purchases, or IGST for other-state purchases.
+            </Text>
+          </View>
+        )}
+      </View>
+
+      <View className="gap-2.5 pt-2">
+        <Btn
+          label={busy ? 'Saving…' : submitLabel}
+          onPress={() => triggerSave(true)}
+          disabled={busy}
+        />
+        {allowDraft && (
+          <Btn
+            label={secondaryLabel}
+            variant="ghost"
+            onPress={() => triggerSave(false)}
+            disabled={busy}
+          />
+        )}
+        <Btn
+          label="Cancel"
+          variant="ghost"
+          onPress={onCancel}
+          disabled={busy}
+        />
+      </View>
+    </View>
   );
 }
 
 export function ExpenseFormScreen() {
+  const nav = useNavigation<any>();
   const route = useRoute<any>();
+  const qc = useQueryClient();
+  const me = useMe();
   const id: string | undefined = route.params?.id;
-  const cats = useQuery({
-    queryKey: ['categories'],
-    queryFn: () => api<Category[]>('GET', '/categories'),
-  });
+
   const existing = useQuery({
     queryKey: ['expense', id],
-    queryFn: () => api<Expense>('GET', `/expenses/${id}`),
+    queryFn: () => api<ExpenseDetail>('GET', `/corp/expenses/${id}`),
     enabled: !!id,
   });
 
-  if (cats.isLoading || (id && existing.isLoading)) {
+  const create = useMutation({
+    mutationFn: (v: { values: ExpenseValues; submit: boolean }) =>
+      api<ExpenseRow>('POST', '/corp/expenses', {
+        ...v.values,
+        submit: v.submit,
+      }),
+    onSuccess: (e) => {
+      qc.invalidateQueries({ queryKey: ['expenses'] });
+      nav.replace('ExpenseDetail', { id: e.id });
+    },
+  });
+
+  const update = useMutation({
+    mutationFn: async (v: { values: ExpenseValues; submit: boolean }) => {
+      await api('PATCH', `/corp/expenses/${id}`, v.values);
+      if (v.submit && existing.data?.status === 'DRAFT') {
+        await api('POST', `/corp/expenses/${id}/submit`);
+      }
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['expense', id] });
+      qc.invalidateQueries({ queryKey: ['expenses'] });
+      qc.invalidateQueries({ queryKey: ['approvals'] });
+      nav.goBack();
+    },
+  });
+
+  if (id && existing.isLoading) {
     return (
       <Screen>
         <Loading />
       </Screen>
     );
   }
-  if (id && existing.error) {
+
+  if (id) {
+    const e = existing.data;
+    const mine = e && e.submitter.id === me.data?.organization?.memberId;
+    if (existing.error || !e || !mine || !EDITABLE_STATUSES.includes(e.status)) {
+      return (
+        <Screen title="Edit expense">
+          <Notice error={existing.error ?? new Error('This expense cannot be edited.')} />
+          <Btn label="Back" variant="ghost" onPress={() => nav.goBack()} />
+        </Screen>
+      );
+    }
+    const submitted = e.status !== 'DRAFT';
+    const violations =
+      update.error instanceof ApiError
+        ? update.error.data?.details?.violations
+        : undefined;
+
     return (
-      <Screen>
-        <Notice error={existing.error} />
+      <Screen
+        title="Edit expense"
+        subtitle={
+          submitted
+            ? 'Changing the amount, date or merchant keeps this waiting for approval and is recorded in the history.'
+            : undefined
+        }
+      >
+        <Panel>
+          {violations && (
+            <View className="mb-4">
+              <Text className="mb-2 text-xs font-semibold text-rose-800">
+                This edit breaks a company rule:
+              </Text>
+              <ViolationList items={violations} />
+            </View>
+          )}
+          <CorporateExpenseForm
+            initial={e}
+            allowDraft={!submitted}
+            submitLabel={submitted ? 'Save changes' : 'Submit for approval'}
+            busy={update.isPending}
+            error={violations ? null : update.error}
+            onSave={(values, submit) => update.mutate({ values, submit })}
+            onCancel={() => nav.goBack()}
+          />
+        </Panel>
       </Screen>
     );
   }
-  return (
-    <Form
-      key={existing.data?.id ?? 'new'}
-      id={id}
-      initial={existing.data}
-      cats={cats.data ?? []}
-    />
-  );
-}
 
-function Form({
-  id,
-  initial,
-  cats,
-}: {
-  id?: string;
-  initial?: Expense;
-  cats: Category[];
-}) {
-  const nav = useNavigation<any>();
-  const qc = useQueryClient();
-  const [amount, setAmount] = useState(
-    initial ? toRupeesText(initial.amountPaise) : ''
-  );
-  const [categoryId, setCategoryId] = useState(initial?.categoryId ?? '');
-  const [date, setDate] = useState(initial?.date ?? dateString());
-  const [method, setMethod] = useState<string>(initial?.paymentMethod ?? 'UPI');
-  // Undefined means the new expense is still waiting for saved methods to load;
-  // null means the person explicitly chose not to attach one.
-  const [savedId, setSavedId] = useState<string | null | undefined>(
-    initial ? (initial.paymentMethodId ?? null) : undefined
-  );
-  const [note, setNote] = useState(initial?.note ?? '');
-  // A validation message belongs to the values it was raised for: once the amount, category or date changes it is
-  // stale, so it is hidden (no effect needed: the key simply stops matching).
-  const [formError, setFormError] = useState<{
-    message: string;
-    key: string;
-  } | null>(null);
-  // True once the save succeeded: the popup is showing, so Save must not be pressed again (it would add a duplicate).
-  const [savedDone, setSavedDone] = useState(false);
-  const [amountFocused, setAmountFocused] = useState(false);
-
-  const me = useMe();
-  const saved = useSavedMethods();
-  // Saved cards and accounts are private: only the person who made the expense can link or change one.
-  const isOwner = !initial || initial.userId === me.data?.user.id;
-  const kind = savedKind(method);
-  const options = (saved.data ?? []).filter((m) => m.type === kind);
-  const defaultFor = (k: 'CARD' | 'BANK' | null) =>
-    (saved.data ?? []).find((m) => m.type === k && m.isDefault)?.id ?? null;
-
-  // Until the person makes an explicit choice, derive the selection from the
-  // loaded defaults instead of copying query data into state in an effect.
-  const selectedSavedId =
-    savedId === undefined && !initial && isOwner && kind && saved.data
-      ? defaultFor(kind)
-      : (savedId ?? null);
-
-  function chooseMethod(value: string) {
-    setMethod(value);
-    // Switching between Card and Bank Transfer (or to Cash / UPI) starts over with that kind's default.
-    const nextKind = savedKind(value);
-    setSavedId(
-      isOwner
-        ? saved.data
-          ? defaultFor(nextKind)
-          : nextKind
-            ? undefined
-            : null
-        : null
-    );
-  }
-
-  // A saved method deleted after this expense was recorded stays attached and is shown as removed.
-  const removedCurrent =
-    initial?.paymentMethodRemoved &&
-    initial.paymentMethodId &&
-    selectedSavedId === initial.paymentMethodId &&
-    method === initial.paymentMethod
-      ? initial.paymentMethodLabel
-      : null;
-
-  const save = useMutation({
-    mutationFn: (body: object) =>
-      id
-        ? api<Expense>('PATCH', `/expenses/${id}`, body)
-        : api<Expense>('POST', '/expenses', body),
-    onSuccess: (done) => {
-      for (const key of [
-        'expenses',
-        'expense',
-        'summary',
-        'budget',
-        'family',
-      ]) {
-        qc.invalidateQueries({ queryKey: [key] });
-      }
-      setSavedDone(true);
-      const categoryName = cats.find((c) => c.id === categoryId)?.name ?? 'Expense';
-      const lines = [`${inr(done.amountPaise)} for ${categoryName} was ${id ? 'updated' : 'added'}.`];
-      if (done.alert) {
-        lines.push(`Heads up: ${done.alert.category} is now over budget by ${inr(done.alert.overByPaise)}.`);
-      }
-      Alert.alert(id ? 'Expense updated' : 'Expense added', lines.join('\n\n'), [{ text: 'OK', onPress: () => nav.goBack() }], {
-        cancelable: false,
-      });
-    },
-  });
-
-  const errorKey = `${amount}|${categoryId}|${date}`;
-  const visibleFormError =
-    formError && formError.key === errorKey ? formError.message : null;
-
-  function submit() {
-    setFormError(null);
-    const fail = (message: string) => setFormError({ message, key: errorKey });
-    const paise = toPaise(amount);
-    if (!paise) return fail('Enter an amount greater than 0');
-    if (!categoryId) return fail('Choose a category');
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date))
-      return fail('Date must look like 2026-11-16');
-    save.mutate({
-      amountPaise: paise,
-      categoryId,
-      date,
-      paymentMethod: method,
-      note: note.trim() || undefined,
-      // Only the owner sends the saved method (null clears it); others leave it untouched.
-      ...(isOwner ? { paymentMethodId: kind ? selectedSavedId : null } : {}),
-    });
-  }
-
-  const KindIcon = kind === 'CARD' ? CreditCard : Landmark;
+  const violations =
+    create.error instanceof ApiError
+      ? create.error.data?.details?.violations
+      : undefined;
 
   return (
-    <Screen
-      title={id ? 'Edit Expense' : 'Add Expense'}
-      subtitle="Takes under 30 seconds"
-    >
+    <Screen title="Add expense" subtitle="Enter the details of a business expense">
       <Panel>
-        <View className="gap-5">
-          <View>
-            <Label>Amount</Label>
-            <View
-              className={`flex-row items-center rounded-xl border bg-white px-4 ${amountFocused ? 'border-primary-400' : 'border-slate-200'}`}
-            >
-              <Text className="text-2xl font-semibold text-slate-400">₹</Text>
-              <TextInput
-                className="flex-1 py-3.5 pl-2 text-2xl font-semibold text-slate-900"
-                value={amount}
-                onChangeText={(t) => setAmount(formatAmountInput(t))}
-                keyboardType="decimal-pad"
-                placeholder="1,000"
-                placeholderTextColor={colors.faint}
-                accessibilityLabel="Amount in rupees"
-                autoFocus={!id}
-                onFocus={() => setAmountFocused(true)}
-                onBlur={() => setAmountFocused(false)}
-              />
-            </View>
+        {violations && (
+          <View className="mb-4">
+            <Text className="mb-2 text-xs font-semibold text-rose-800">
+              This could not be submitted. Fix it, or save it as a draft:
+            </Text>
+            <ViolationList items={violations} />
           </View>
-
-          <View>
-            <Label>Category</Label>
-            <View className="flex-row flex-wrap gap-2">
-              {cats.map((c) => {
-                const { Icon, tone } = categoryVisual(c.name);
-                const on = categoryId === c.id;
-                return (
-                  <Pressable
-                    key={c.id}
-                    accessibilityRole="radio"
-                    accessibilityLabel={c.name}
-                    accessibilityState={{ selected: on }}
-                    onPress={() => setCategoryId(c.id)}
-                    className={`flex-row items-center gap-2 rounded-xl border py-1.5 pl-1.5 pr-3 ${on ? 'border-primary-500 bg-primary-50' : 'border-slate-200 bg-white'}`}
-                  >
-                    <IconTile icon={Icon} tone={tone} size="sm" />
-                    <Text
-                      numberOfLines={1}
-                      className={`text-sm ${on ? 'font-semibold text-primary-700' : 'text-slate-600'}`}
-                    >
-                      {c.name}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-          </View>
-
-          <View>
-            <Label>Date</Label>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={{ gap: 8, paddingBottom: 10 }}
-            >
-              <Chip
-                label="Today"
-                active={date === dateString()}
-                onPress={() => setDate(dateString())}
-              />
-              <Chip
-                label="Yesterday"
-                active={date === dateString(-1)}
-                onPress={() => setDate(dateString(-1))}
-              />
-            </ScrollView>
-            {/* Existing validation allows future dates, so no maximumDate. */}
-            <DateField
-              value={date}
-              onChange={setDate}
-              placeholder="Select a date"
-            />
-          </View>
-
-          <View>
-            <Label>Payment method</Label>
-            <View className="flex-row flex-wrap gap-2">
-              {methods.map(({ value, label, icon: Icon }) => {
-                const on = method === value;
-                return (
-                  <Pressable
-                    key={value}
-                    accessibilityRole="radio"
-                    accessibilityLabel={label}
-                    accessibilityState={{ selected: on }}
-                    onPress={() => chooseMethod(value)}
-                    className={`flex-row items-center justify-center gap-2 rounded-xl border px-3 py-2.5 ${on ? 'border-primary-500 bg-primary-50' : 'border-slate-200 bg-white'}`}
-                    style={{ width: '48.5%' }}
-                  >
-                    <Icon
-                      size={16}
-                      color={on ? colors.primaryDark : colors.muted}
-                    />
-                    <Text
-                      className={`text-sm ${on ? 'font-semibold text-primary-700' : 'text-slate-600'}`}
-                    >
-                      {label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-
-            {kind && (
-              <View
-                className="mt-3 rounded-xl border border-slate-200 p-3"
-                style={{ backgroundColor: TONES.slate.card }}
-              >
-                <Text className="mb-2 text-xs font-medium text-slate-500">
-                  {kind === 'CARD' ? 'Which card?' : 'Which bank account?'}
-                </Text>
-                {!isOwner ? (
-                  <Text className="text-xs text-slate-500">
-                    Saved cards and accounts are private to the person who
-                    recorded this expense.
-                  </Text>
-                ) : saved.isLoading ? (
-                  <Text className="text-xs text-slate-400">
-                    Loading your saved {kind === 'CARD' ? 'cards' : 'accounts'}…
-                  </Text>
-                ) : saved.error ? (
-                  <Text className="text-xs text-rose-600">
-                    Could not load your saved methods. You can still save
-                    without one.
-                  </Text>
-                ) : (
-                  <View className="gap-1.5">
-                    {options.map((m) => (
-                      <SavedOption
-                        key={m.id}
-                        on={selectedSavedId === m.id}
-                        onPress={() => setSavedId(m.id)}
-                        icon={KindIcon}
-                      >
-                        <Text
-                          numberOfLines={1}
-                          className="flex-1 text-sm font-medium text-slate-800"
-                        >
-                          {m.nickname ||
-                            (kind === 'CARD' ? 'Card' : 'Bank account')}
-                        </Text>
-                        <Text className="text-xs text-slate-400">
-                          •••• {m.lastFour}
-                        </Text>
-                        {m.isDefault && (
-                          <View className="flex-row items-center gap-1 rounded-full bg-primary-50 px-2 py-0.5">
-                            <Star size={11} color={colors.primaryDark} />
-                            <Text className="text-[11px] font-medium text-primary-700">
-                              Default
-                            </Text>
-                          </View>
-                        )}
-                      </SavedOption>
-                    ))}
-                    {removedCurrent && (
-                      <SavedOption on onPress={() => undefined} icon={KindIcon}>
-                        <Text
-                          numberOfLines={1}
-                          className="flex-1 text-sm font-medium text-slate-800"
-                        >
-                          {removedCurrent}
-                        </Text>
-                        <Text className="text-xs text-slate-400">removed</Text>
-                      </SavedOption>
-                    )}
-                    <SavedOption
-                      on={selectedSavedId === null}
-                      onPress={() => setSavedId(null)}
-                    >
-                      <Text className="flex-1 text-sm text-slate-600">
-                        {options.length || removedCurrent
-                          ? 'Don’t link a saved '
-                          : 'No saved '}
-                        {kind === 'CARD' ? 'card' : 'account'}
-                      </Text>
-                    </SavedOption>
-                    {options.length === 0 && (
-                      <Text className="pt-1 text-xs text-slate-500">
-                        You have no saved{' '}
-                        {kind === 'CARD' ? 'cards' : 'bank accounts'} yet. Add
-                        one in More → Settings.
-                      </Text>
-                    )}
-                  </View>
-                )}
-              </View>
-            )}
-          </View>
-
-          <Field
-            label="Note (optional)"
-            value={note}
-            onChangeText={setNote}
-            placeholder="Petrol"
-            maxLength={200}
-            returnKeyType="done"
-          />
-        </View>
+        )}
+        <CorporateExpenseForm
+          busy={create.isPending}
+          error={violations ? null : create.error}
+          onSave={(values, submit) => create.mutate({ values, submit })}
+          onCancel={() => nav.goBack()}
+        />
       </Panel>
-      {/* Shown right above Save so a mistake is visible where the person just pressed (the form is taller than the screen). */}
-      <Notice error={visibleFormError ?? save.error} />
-      <Btn
-        label={save.isPending ? 'Saving…' : 'Save'}
-        onPress={submit}
-        disabled={save.isPending || savedDone}
-      />
-      <Btn label="Cancel" variant="ghost" onPress={() => nav.goBack()} />
-      <View style={{ height: 16 }} />
     </Screen>
   );
 }

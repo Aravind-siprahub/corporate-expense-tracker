@@ -876,7 +876,7 @@ export function UpdatingIndicator() {
 }
 
 /**
- * Poll interval for screens that show shared family data (so one person's change shows up for the others).
+ * Poll interval for screens that show shared organisation data (so one person's change shows up for the others).
  * Polls only while the screen is in front; the app already refreshes when it returns to the foreground.
  */
 export function useLiveRefetch(ms = 30_000): number | false {

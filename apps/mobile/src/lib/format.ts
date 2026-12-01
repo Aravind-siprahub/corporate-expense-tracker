@@ -36,7 +36,9 @@ export function formatAmountInput(raw: string): string {
 
 /** What the user typed ("1,250.50") → integer paise, or null if invalid. */
 export function toPaise(text: string): number | null {
-  const n = Number(text.replace(/,/g, '').trim());
+  const cleaned = text.replace(/,/g, '').trim();
+  if (!/^\d+(\.\d{1,2})?$/.test(cleaned)) return null; // digits and at most 2 decimals only (no "1e3", "0x10")
+  const n = Number(cleaned);
   if (!Number.isFinite(n) || n <= 0) return null;
   return Math.round(n * 100);
 }
@@ -62,17 +64,6 @@ export const monthBounds = (month: string) => {
   return { from: `${month}-01`, to: `${month}-${pad(last)}` };
 };
 
-export type HistoryFilters = { month?: string; categoryId?: string; userId?: string };
-
-/** Open Expense History pre-filtered (Dashboard, Reports and Family tap-through). */
-export const openHistory = (nav: { navigate: (...args: any[]) => void }, f: HistoryFilters) => {
-  const range = f.month ? monthBounds(f.month) : { from: '', to: '' };
-  nav.navigate('Tabs', {
-    screen: 'History',
-    params: { ...range, categoryId: f.categoryId ?? '', userId: f.userId ?? '', stamp: Date.now() },
-  });
-};
-
 export const dateString = (offsetDays = 0) => {
   const d = new Date();
   d.setDate(d.getDate() + offsetDays);
@@ -93,7 +84,9 @@ export const METHOD_LABEL: Record<string, string> = {
   CASH: 'Cash',
   UPI: 'UPI',
   CARD: 'Card',
-  BANK_TRANSFER: 'Bank Transfer',
+  BANK_TRANSFER: 'Bank transfer',
+  COMPANY_CARD: 'Company card',
+  OTHER: 'Other',
 };
 
 /** "2026-11-19" → a local Date at noon (noon avoids daylight-saving edge cases), or null when invalid. */

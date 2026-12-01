@@ -1,49 +1,35 @@
 import { useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { House, LogOut, Users } from 'lucide-react-native';
+import { House, LogOut } from 'lucide-react-native';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../lib/api';
 import { useSession } from '../session';
 import { Btn, Notice, Panel, Screen, colors } from '../ui';
 import { RefField, type InputRef } from './AuthScreen';
 
+/**
+ * Shown to a signed-in user who is not in an organisation yet.
+ * There is no self-service company sign-up: employees join with the verification code from their invite email.
+ */
 export function OnboardingScreen({ name }: { name: string }) {
   const qc = useQueryClient();
   const { signOut } = useSession();
-  const [familyName, setFamilyName] = useState('');
   const [code, setCode] = useState('');
   const codeRef = useRef<InputRef>(null);
-  const done = () => qc.invalidateQueries();
-  const create = useMutation({ mutationFn: () => api('POST', '/family', { name: familyName.trim() }), onSuccess: done });
-  const join = useMutation({ mutationFn: () => api('POST', '/invites/accept', { code: code.trim() }), onSuccess: done });
+
+  const join = useMutation({
+    mutationFn: () => api('POST', '/corp/invites/accept', { code: code.trim() }),
+    onSuccess: () => qc.invalidateQueries(),
+  });
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.page }}>
-      <Screen title={`Welcome, ${name}`} subtitle="Create your family group, or join one with the verification code from your invite email.">
-        <Panel title="Create a family" icon={House}>
-          <View className="gap-3">
-            <Notice error={create.error} />
-            <RefField
-              label="Family name"
-              value={familyName}
-              onChangeText={setFamilyName}
-              placeholder="e.g. Sharma Family"
-              autoCapitalize="words"
-              maxLength={60}
-              returnKeyType="done"
-              onSubmitEditing={() => {
-                if (!create.isPending && familyName.trim().length >= 2) create.mutate();
-              }}
-            />
-            <Btn
-              label={create.isPending ? 'Creating…' : 'Create Family'}
-              onPress={() => create.mutate()}
-              disabled={create.isPending || familyName.trim().length < 2}
-            />
-          </View>
-        </Panel>
-        <Panel title="Join with a verification code" icon={Users} tone="green">
+      <Screen
+        title={`Welcome, ${name}`}
+        subtitle="Join your organisation with the verification code from your invite email. Your finance team sends the invite."
+      >
+        <Panel title="Join with a verification code" icon={House} tone="green">
           <View className="gap-3">
             <Notice error={join.error} />
             <RefField
@@ -66,8 +52,7 @@ export function OnboardingScreen({ name }: { name: string }) {
               Use the 8-character code from the email, and sign in with the same email address the invite was sent to.
             </Text>
             <Btn
-              variant="ghost"
-              label={join.isPending ? 'Checking…' : 'Join Family'}
+              label={join.isPending ? 'Checking…' : 'Join organisation'}
               onPress={() => join.mutate()}
               disabled={join.isPending || code.trim().length < 6}
             />

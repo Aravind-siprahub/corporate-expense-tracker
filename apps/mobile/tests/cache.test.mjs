@@ -8,14 +8,14 @@ const state = (queries) => ({ mutations: [{ x: 1 }], queries });
 
 test('only successful queries on the allow-list are saved', () => {
   const out = selectForCache(
-    state([q(['me']), q(['summary', '2026-11']), q(['budget', '2026-11']), q(['family']), q(['categories']), q(['income', '2026-11']), q(['payment-methods']), q(['expense', 'abc']), q(['invites'])]),
+    state([q(['me']), q(['summary', '2026-11']), q(['accounts']), q(['policies']), q(['people']), q(['approvals']), q(['payment-methods']), q(['expense', 'abc']), q(['invites'])]),
   );
-  assert.deepEqual(out.queries.map((x) => x.queryKey[0]).sort(), ['budget', 'categories', 'family', 'income', 'me', 'summary']);
+  assert.deepEqual(out.queries.map((x) => x.queryKey[0]).sort(), ['accounts', 'approvals', 'me', 'people', 'policies', 'summary']);
 });
 
 test('a failed or still-loading query is never saved, so a failure cannot overwrite good data', () => {
-  const out = selectForCache(state([q(['me'], 'error'), q(['summary', 'm'], 'pending'), q(['family'])]));
-  assert.deepEqual(out.queries.map((x) => x.queryKey[0]), ['family']);
+  const out = selectForCache(state([q(['me'], 'error'), q(['summary', 'm'], 'pending'), q(['people'])]));
+  assert.deepEqual(out.queries.map((x) => x.queryKey[0]), ['people']);
 });
 
 test('pending mutations are never saved', () => {

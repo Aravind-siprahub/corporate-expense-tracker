@@ -1,0 +1,566 @@
+import { useState } from 'react';
+import { ActivityIndicator, Alert, Linking, Text, View } from 'react-native';
+import * as ImagePicker from 'expo-image-picker';
+import * as DocumentPicker from 'expo-document-picker';
+import * as FileSystem from 'expo-file-system/legacy';
+import { useNavigation, useRoute } from '@react-navigation/native';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  AlertTriangle,
+  Camera,
+  FileUp,
+  Image as ImageIcon,
+  RefreshCw,
+  ShieldAlert,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+} from 'lucide-react-native';
+import { ApiError, api, apiUpload } from '../lib/api';
+import type {
+  ExpenseDetail,
+  ExpenseRow,
+  ExtractionResponse,
+  UploadReceiptResponse,
+} from '../lib/types';
+import { ReceiptPreview, ViolationList } from '../CorpWidgets';
+import {
+  CorporateExpenseForm,
+  LOW_CONFIDENCE_THRESHOLD,
+  type ExpenseValues,
+} from './ExpenseFormScreen';
+import {
+  Btn,
+  Loading,
+  Notice,
+  Panel,
+  Screen,
+  colors,
+  useMe,
+} from '../ui';
+
+const FLAG_TEXT: Record<string, string> = {
+  PROMPT_INJECTION:
+    'This receipt contained suspicious instructions. They were ignored and flagged.',
+  INVALID_GSTIN:
+    'The GSTIN on the receipt failed the checksum check and was cleared. Please verify it.',
+  TAX_MISMATCH:
+    'The tax figures on the receipt did not add up and were cleared.',
+  FUTURE_DATE:
+    'The date read from the receipt was in the future and was cleared.',
+  INVALID_AMOUNT:
+    'The amount read from the receipt was invalid and was cleared.',
+  LOW_CONFIDENCE:
+    'Parts of this receipt were unclear. Please verify the highlighted fields.',
+};
+
+export function ScanReceiptScreen() {
+  const nav = useNavigation<any>();
+  const qc = useQueryClient();
+  const [extraction, setExtraction] = useState<ExtractionResponse | null>(null);
+  const [uploadError, setUploadError] = useState<unknown>(null);
+  const [busyStage, setBusyStage] = useState<'idle' | 'uploading' | 'extracting'>('idle');
+
+  const uploadFormData = async (fd: FormData) => {
+    setUploadError(null);
+    setBusyStage('uploading');
+    try {
+      const uploaded = await apiUpload<UploadReceiptResponse>('/corp/receipts', fd);
+      setBusyStage('extracting');
+      const ext = await api<ExtractionResponse>(
+        'GET',
+        `/corp/receipts/${uploaded.id}/extraction`,
+      );
+      // Go straight to the confirm screen only when everything needed was actually read from the receipt.
+      // Otherwise stay here so the employee can fill in what is missing (nothing is guessed).
+      const f = ext.fields;
+      if (ext.status === 'DONE' && f?.amountMinor && f.merchant && f.expenseDate && f.paymentMethod) {
+        try {
+          const created = await api<ExpenseRow>(
+            'POST',
+            '/corp/expenses/from-receipt',
+            { receiptId: ext.id },
+          );
+          qc.invalidateQueries({ queryKey: ['expenses'] });
+          nav.replace('ConfirmExpense', { id: created.id });
+          return;
+        } catch {
+          /* fall through to manual review on this screen */
+        }
+      }
+      setExtraction(ext);
+    } catch (err) {
+      setUploadError(err);
+    } finally {
+      setBusyStage('idle');
+    }
+  };
+
+  const MAX_BYTES = 10 * 1024 * 1024;
+
+  /** Uploads a real file the user picked or photographed. Nothing is ever made up here. */
+  const uploadFile = async (uri: string, name: string, type: string, sizeBytes?: number | null) => {
+    if (sizeBytes != null && sizeBytes > MAX_BYTES) {
+      setUploadError(new Error('That file is larger than 10 MB. Take a smaller photo or choose another file.'));
+      return;
+    }
+    try {
+      // Read the picked file ourselves (this also works for content:// files) and hand Expo's fetch the bytes.
+      const base64 = await FileSystem.readAsStringAsync(uri, { encoding: 'base64' });
+      const raw = atob(base64);
+      const bytes = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+      const fd = new FormData();
+      fd.append('file', { name, type, bytes: async () => bytes } as unknown as Blob);
+      await uploadFormData(fd);
+    } catch {
+      setUploadError(new Error('That file could not be read. Please try another photo or file.'));
+    }
+  };
+
+  const takePhoto = async () => {
+    setUploadError(null);
+    try {
+      const perm = await ImagePicker.requestCameraPermissionsAsync();
+      if (!perm.granted) {
+        setUploadError(
+          new Error(
+            perm.canAskAgain
+              ? 'Camera access is needed to photograph a receipt. Tap Take photo again and choose Allow.'
+              : 'Camera access is switched off for this app. Turn it on in your phone settings, then try again.',
+          ),
+        );
+        if (!perm.canAskAgain) void Linking.openSettings();
+        return;
+      }
+      const result = await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.85 });
+      if (result.canceled || !result.assets?.[0]) return;
+      await uploadFile(result.assets[0].uri, result.assets[0].fileName ?? 'receipt.jpg', result.assets[0].mimeType ?? 'image/jpeg', result.assets[0].fileSize);
+    } catch {
+      setUploadError(new Error('The camera could not be opened. Please try again, or choose a photo from your gallery.'));
+    }
+  };
+
+  const chooseFromGallery = async () => {
+    setUploadError(null);
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.85 });
+      if (result.canceled || !result.assets?.[0]) return;
+      await uploadFile(result.assets[0].uri, result.assets[0].fileName ?? 'receipt.jpg', result.assets[0].mimeType ?? 'image/jpeg', result.assets[0].fileSize);
+    } catch {
+      setUploadError(new Error('The gallery could not be opened. Please try again.'));
+    }
+  };
+
+  const chooseFile = async () => {
+    setUploadError(null);
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'],
+        copyToCacheDirectory: true,
+      });
+      if (result.canceled || !result.assets?.[0]) return;
+      await uploadFile(result.assets[0].uri, result.assets[0].name, result.assets[0].mimeType ?? 'application/octet-stream', result.assets[0].size);
+    } catch {
+      setUploadError(new Error('That file could not be opened. Please try another one.'));
+    }
+  };
+
+  const rerun = useMutation({
+    mutationFn: async (receiptId: string) => {
+      await api('POST', `/corp/receipts/${receiptId}/extract`);
+      return api<ExtractionResponse>('GET', `/corp/receipts/${receiptId}/extraction`);
+    },
+    onSuccess: (ext) => setExtraction(ext),
+  });
+
+  const saveFromReceipt = useMutation({
+    mutationFn: (v: ExpenseValues) =>
+      api<ExpenseRow>('POST', '/corp/expenses/from-receipt', {
+        receiptId: extraction!.id,
+        ...v,
+      }),
+    onSuccess: (created) => {
+      qc.invalidateQueries({ queryKey: ['expenses'] });
+      nav.replace('ConfirmExpense', { id: created.id });
+    },
+  });
+
+  const initialExpense: Partial<ExpenseRow> | undefined = extraction
+    ? {
+        merchant: extraction.fields?.merchant ?? '',
+        expenseDate: extraction.fields?.expenseDate ?? '',
+        amountMinor: extraction.fields?.amountMinor ?? undefined,
+        paymentMethod: extraction.fields?.paymentMethod ?? '',
+        glAccountId: extraction.suggestedAccount?.id ?? null,
+        businessPurpose: extraction.fields?.merchant
+          ? `Receipt from ${extraction.fields.merchant}`
+          : '',
+        supplierGstin: extraction.fields?.supplierGstin ?? null,
+        invoiceNumber: extraction.fields?.invoiceNumber ?? null,
+        taxCgstMinor: extraction.fields?.taxCgstMinor ?? null,
+        taxSgstMinor: extraction.fields?.taxSgstMinor ?? null,
+        taxIgstMinor: extraction.fields?.taxIgstMinor ?? null,
+        taxTotalMinor: extraction.fields?.taxTotalMinor ?? null,
+      }
+    : undefined;
+
+  const failedOrUnreadable =
+    extraction != null &&
+    (extraction.status === 'FAILED' ||
+      (!extraction.fields?.merchant && !extraction.fields?.amountMinor));
+
+  return (
+    <Screen
+      title="Scan receipt"
+      subtitle="Photograph or upload a receipt. Only what is printed on it is filled in."
+    >
+      {!extraction ? (
+        <Panel title="Upload receipt" icon={Camera} tone="purple">
+          <View className="gap-4">
+            <Notice error={uploadError} />
+            {busyStage !== 'idle' ? (
+              <View className="items-center py-10">
+                <ActivityIndicator size="large" color={colors.primary} />
+                <Text className="mt-3 text-sm font-semibold text-slate-800">
+                  {busyStage === 'uploading'
+                    ? 'Uploading receipt…'
+                    : 'Reading receipt details with AI…'}
+                </Text>
+                <Text className="mt-1 text-xs text-slate-500">
+                  This usually takes a few seconds.
+                </Text>
+              </View>
+            ) : (
+              <>
+                <View className="items-center rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-5">
+                  <FileUp size={32} color={colors.primary} />
+                  <Text className="mt-2 text-center text-sm font-semibold text-slate-800">
+                    Photograph or attach your receipt
+                  </Text>
+                  <Text className="mt-1 text-center text-xs text-slate-500">
+                    JPEG, PNG, WebP or PDF (up to 10 MB, max 5 pages). Details are read from your receipt only.
+                  </Text>
+                </View>
+
+                <View className="gap-2.5">
+                  <Btn label="Take photo" icon={Camera} onPress={() => void takePhoto()} />
+                  <Btn label="Choose from gallery" variant="ghost" icon={ImageIcon} onPress={() => void chooseFromGallery()} />
+                  <Btn label="Upload PDF or file" variant="ghost" icon={FileUp} onPress={() => void chooseFile()} />
+                </View>
+              </>
+            )}
+          </View>
+        </Panel>
+      ) : (
+        <View className="gap-4">
+          <Panel
+            title="Attached receipt"
+            icon={Camera}
+            tone="slate"
+            action={
+              <Btn
+                label="Re-read"
+                variant="ghost"
+                icon={RefreshCw}
+                disabled={rerun.isPending}
+                onPress={() => rerun.mutate(extraction.id)}
+              />
+            }
+          >
+            <ReceiptPreview
+              receiptId={extraction.id}
+              mimeType={extraction.mimeType}
+              sizeBytes={extraction.sizeBytes}
+              pageCount={extraction.pageCount}
+            />
+            <View className="mt-3">
+              <Btn
+                label="Upload another receipt"
+                variant="ghost"
+                onPress={() => {
+                  setExtraction(null);
+                  setUploadError(null);
+                }}
+              />
+            </View>
+          </Panel>
+
+          {failedOrUnreadable && (
+            <View className="flex-row items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 p-3.5">
+              <AlertTriangle size={18} color={colors.warn} />
+              <View className="min-w-0 flex-1">
+                <Text className="text-sm font-semibold text-amber-900">
+                  Could not read this receipt, please fill it in
+                </Text>
+                <Text className="mt-0.5 text-xs text-amber-800">
+                  {extraction.message ??
+                    'Your receipt is attached and saved. Please enter the details below by hand.'}
+                </Text>
+              </View>
+            </View>
+          )}
+
+          {extraction.flags.map((f) => (
+            <View
+              key={f}
+              className={`flex-row items-start gap-2.5 rounded-xl border p-3 ${
+                f === 'PROMPT_INJECTION'
+                  ? 'border-rose-300 bg-rose-50'
+                  : 'border-amber-200 bg-amber-50'
+              }`}
+            >
+              <ShieldAlert
+                size={16}
+                color={f === 'PROMPT_INJECTION' ? colors.danger : colors.warn}
+              />
+              <Text className="flex-1 text-xs text-slate-800">
+                <Text className="font-mono font-semibold">{f}</Text>:{' '}
+                {FLAG_TEXT[f] ?? 'Please review this field carefully.'}
+              </Text>
+            </View>
+          ))}
+
+          <Panel title="Review extracted details" icon={Sparkles} tone="purple">
+            <Text className="mb-3 text-xs text-slate-500">
+              Next you will confirm the details. Nothing is sent for approval until you do.
+            </Text>
+            <CorporateExpenseForm
+              initial={initialExpense}
+              fieldConfidence={extraction.fieldConfidence}
+              suggestedAccountNote={
+                extraction.suggestedAccount
+                  ? `Suggested account: ${extraction.suggestedAccount.code} ${extraction.suggestedAccount.name} — ${extraction.suggestedAccount.reason}`
+                  : null
+              }
+              allowDraft={false}
+              submitLabel="Save for confirmation"
+              busy={saveFromReceipt.isPending}
+              error={saveFromReceipt.error ?? rerun.error}
+              onSave={(values) => saveFromReceipt.mutate(values)}
+              onCancel={() => nav.goBack()}
+            />
+          </Panel>
+        </View>
+      )}
+    </Screen>
+  );
+}
+
+export function ConfirmExpenseScreen() {
+  const nav = useNavigation<any>();
+  const route = useRoute<any>();
+  const qc = useQueryClient();
+  const me = useMe();
+  const id: string = route.params?.id;
+
+  const q = useQuery({
+    queryKey: ['expense', id],
+    queryFn: () => api<ExpenseDetail>('GET', `/corp/expenses/${id}`),
+    retry: false,
+  });
+
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: ['expense', id] });
+    qc.invalidateQueries({ queryKey: ['expenses'] });
+    qc.invalidateQueries({ queryKey: ['approvals'] });
+  };
+
+  const save = useMutation({
+    mutationFn: async (v: { values: ExpenseValues; submit: boolean }) => {
+      await api('PATCH', `/corp/expenses/${id}`, v.values);
+      if (v.submit) await api('POST', `/corp/expenses/${id}/submit`);
+      return v.submit;
+    },
+    onSuccess: (submitted) => {
+      refresh();
+      if (submitted) nav.replace('ExpenseDetail', { id });
+    },
+    onError: refresh,
+  });
+
+  const discard = useMutation({
+    mutationFn: () => api('DELETE', `/corp/expenses/${id}`),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['expenses'] });
+      nav.goBack();
+    },
+  });
+
+  if (q.isLoading) {
+    return (
+      <Screen>
+        <Loading />
+      </Screen>
+    );
+  }
+
+  const e = q.data;
+  if (q.error || !e) {
+    return (
+      <Screen title="Confirm expense">
+        <Notice error={q.error} />
+        <Btn label="Back" variant="ghost" onPress={() => nav.goBack()} />
+      </Screen>
+    );
+  }
+
+  const mine = e.submitter.id === me.data?.organization?.memberId;
+  if (!mine || e.status !== 'NEEDS_CONFIRMATION') {
+    return (
+      <Screen title="Confirm expense">
+        <Text className="text-sm text-slate-600">
+          This expense has already been confirmed or is not waiting for confirmation.
+        </Text>
+        <Btn
+          label="View expense"
+          onPress={() => nav.replace('ExpenseDetail', { id: e.id })}
+        />
+      </Screen>
+    );
+  }
+
+  const ai = e.aiExtractedJson ?? {};
+  const flags = ai.flags ?? [];
+  const conf = e.fieldConfidence ?? {};
+  const lowCount = [
+    'merchant',
+    'expenseDate',
+    'amountMinor',
+    'supplierGstin',
+    'invoiceNumber',
+  ].filter((k) => conf[k] !== undefined && conf[k] < LOW_CONFIDENCE_THRESHOLD).length;
+  const receipt = e.receipts?.[0];
+  const placeholderPurpose = e.businessPurpose.startsWith('Receipt from ');
+  const violationError =
+    save.error instanceof ApiError
+      ? save.error.data?.details?.violations
+      : undefined;
+
+  return (
+    <Screen
+      title="Confirm your expense"
+      subtitle="We read this from your receipt. Check it against the image, fix anything wrong, then confirm."
+    >
+      <Panel title="Your receipt" icon={Camera} tone="slate">
+        {receipt ? (
+          <ReceiptPreview
+            receiptId={receipt.id}
+            mimeType={receipt.mimeType}
+            sizeBytes={receipt.sizeBytes}
+            pageCount={receipt.pageCount}
+          />
+        ) : (
+          <Text className="text-sm text-slate-500">No receipt attached.</Text>
+        )}
+        {e.aiConfidence != null && (
+          <Text className="mt-2 text-xs text-slate-500">
+            AI confidence: {Math.round(e.aiConfidence * 100)}%
+          </Text>
+        )}
+      </Panel>
+
+      {flags.map((f) => (
+        <View
+          key={f}
+          className={`flex-row items-start gap-2.5 rounded-xl border p-3 ${
+            f === 'PROMPT_INJECTION'
+              ? 'border-rose-300 bg-rose-50'
+              : 'border-amber-200 bg-amber-50'
+          }`}
+        >
+          <ShieldAlert
+            size={16}
+            color={f === 'PROMPT_INJECTION' ? colors.danger : colors.warn}
+          />
+          <Text className="flex-1 text-xs text-slate-800">
+            {FLAG_TEXT[f] ?? 'Please review this carefully.'}
+          </Text>
+        </View>
+      ))}
+
+      {lowCount > 0 && (
+        <View className="flex-row items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3">
+          <AlertTriangle size={16} color={colors.warn} />
+          <Text className="flex-1 text-xs text-amber-900">
+            {lowCount} {lowCount === 1 ? 'field is' : 'fields are'} marked{' '}
+            <Text className="font-semibold">Check</Text>. The AI was not sure about{' '}
+            {lowCount === 1 ? 'it' : 'them'}.
+          </Text>
+        </View>
+      )}
+
+      <Panel title="Review the details" icon={Sparkles} tone="purple">
+        {violationError && (
+          <View className="mb-4">
+            <Text className="mb-2 text-xs font-semibold text-rose-800">
+              This could not be submitted yet. Fix it below and confirm again:
+            </Text>
+            <ViolationList items={violationError} />
+          </View>
+        )}
+        <CorporateExpenseForm
+          initial={e}
+          fieldConfidence={e.fieldConfidence}
+          suggestedAccountNote={
+            ai.suggestedAccount
+              ? `Suggested from the receipt: ${ai.suggestedAccount.code}. ${ai.suggestedAccount.reason}`
+              : null
+          }
+          hints={{
+            purpose: placeholderPurpose
+              ? 'A receipt does not say why you spent the money. Please write the business purpose.'
+              : undefined,
+            paidBy: 'This is not on most receipts. Please check how you paid.',
+          }}
+          allowDraft
+          submitLabel="Confirm and submit for approval"
+          secondaryLabel="Save changes"
+          busy={save.isPending}
+          error={violationError ? null : save.error}
+          onSave={(values, submit) => save.mutate({ values, submit })}
+          onCancel={() => nav.replace('ExpenseDetail', { id: e.id })}
+        />
+
+        <View className="mt-4 border-t border-slate-100 pt-4">
+          <Notice error={discard.error} />
+          <Btn
+            label="Discard this expense"
+            variant="danger"
+            icon={Trash2}
+            disabled={discard.isPending}
+            onPress={() =>
+              Alert.alert(
+                'Discard expense',
+                'Discard this expense? The receipt stays saved, and you can start again from it.',
+                [
+                  { text: 'Cancel', style: 'cancel' },
+                  {
+                    text: 'Discard',
+                    style: 'destructive',
+                    onPress: () => discard.mutate(),
+                  },
+                ],
+              )
+            }
+          />
+        </View>
+      </Panel>
+
+      <Panel title="Company rules" icon={ShieldCheck} tone="teal">
+        {e.policyCheck.violations.length === 0 ? (
+          <Text className="text-sm text-emerald-700">
+            No company rule is broken right now.
+          </Text>
+        ) : (
+          <View className="gap-2">
+            <Text className="text-xs text-slate-500">
+              A preview: the rules are checked again when you confirm.
+            </Text>
+            <ViolationList items={e.policyCheck.violations} />
+          </View>
+        )}
+      </Panel>
+    </Screen>
+  );
+}

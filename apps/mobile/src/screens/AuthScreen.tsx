@@ -24,8 +24,8 @@ export const RefField = Field as (props: ComponentProps<typeof Field> & { ref?: 
 type Mode = 'login' | 'register' | 'forgot' | 'reset';
 
 const HEADINGS: Record<Mode, { title: string; subtitle: string }> = {
-  login: { title: 'Welcome back', subtitle: 'Log in to your family account.' },
-  register: { title: 'Create your account', subtitle: 'Start tracking your family spending.' },
+  login: { title: 'Welcome back', subtitle: 'Sign in to your corporate expense account.' },
+  register: { title: 'Create your account', subtitle: 'Use the email address your finance team invited.' },
   forgot: { title: 'Forgot password', subtitle: "We'll email you a code to choose a new password." },
   reset: { title: 'Choose a new password', subtitle: 'Enter the code from your email.' },
 };

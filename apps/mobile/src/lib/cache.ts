@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { dehydrate, hydrate, type DehydratedState, type QueryClient } from '@tanstack/react-query';
+import * as FileSystem from 'expo-file-system/legacy';
 import { isFresh, selectForCache } from './cachePolicy';
 
 // Keeps the last successfully loaded account and dashboard data on the phone, so the next launch shows it at once
@@ -68,4 +69,14 @@ export const flushCache = (qc: QueryClient) => save(qc);
 /** Delete the saved copy (log out, log in as someone else). */
 export async function clearPersistedCache() {
   await AsyncStorage.removeItem(STORAGE_KEY).catch(() => undefined);
+  // Receipt pictures shown in the app are kept in the phone's cache folder; remove them too on log out.
+  try {
+    const dir = FileSystem.cacheDirectory;
+    if (!dir) return;
+    for (const name of await FileSystem.readDirectoryAsync(dir)) {
+      if (name.startsWith('receipt-')) await FileSystem.deleteAsync(dir + name, { idempotent: true });
+    }
+  } catch {
+    /* nothing to clean, or the folder cannot be read: not worth stopping a log out */
+  }
 }

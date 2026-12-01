@@ -6,7 +6,16 @@ export const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000; // ignore anything older than
 export const MAX_EXPENSE_LISTS = 3; // the History tab keeps its last few lists, not every filter ever used
 
 /** First element of the query key for the queries worth keeping. */
-export const CACHED_KEYS = new Set(['me', 'summary', 'budget', 'family', 'categories', 'income', 'expenses']);
+export const CACHED_KEYS = new Set([
+  'me',
+  'organization',
+  'accounts',
+  'policies',
+  'people',
+  'approvals',
+  'summary',
+  'expenses',
+]);
 
 /** Choose what to save: successful queries on the allow-list, newest few expense lists only. */
 export function selectForCache(state: DehydratedState): DehydratedState {

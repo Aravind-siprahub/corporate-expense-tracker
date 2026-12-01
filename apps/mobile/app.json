@@ -33,7 +33,14 @@
           "imageWidth": 288
         }
       ],
-      "@react-native-community/datetimepicker"
+      "@react-native-community/datetimepicker",
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "Allow Expense Tracker to use the camera to photograph receipts.",
+          "photosPermission": "Allow Expense Tracker to choose receipt pictures from your gallery."
+        }
+      ]
     ],
     "web": {
       "favicon": "./assets/favicon.png"

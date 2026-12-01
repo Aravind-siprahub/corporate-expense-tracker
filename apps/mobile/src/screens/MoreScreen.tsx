@@ -1,15 +1,65 @@
 import { Pressable, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
-import { ChevronRight, LogOut, Settings, Tag, Target, Users, Wallet, type LucideIcon } from 'lucide-react-native';
-import { Avatar, IconTile, Screen, cardShadow, colors, useMe, type Tone } from '../ui';
+import {
+  BookOpen,
+  Camera,
+  CheckSquare,
+  ChevronRight,
+  LogOut,
+  Settings,
+  ShieldCheck,
+  Users,
+  type LucideIcon,
+} from 'lucide-react-native';
+import { ROLE_LABEL, type OrgRole } from '../lib/types';
+import {
+  Avatar,
+  IconTile,
+  Screen,
+  cardShadow,
+  colors,
+  useMe,
+  type Tone,
+} from '../ui';
 import { useSession } from '../session';
 
-const items: readonly (readonly [string, string, LucideIcon, Tone])[] = [
-  ['Income', 'Income', Wallet, 'amber'],
-  ['Budget', 'Budget', Target, 'red'],
-  ['Categories', 'Categories', Tag, 'amber'],
-  ['Family', 'Family', Users, 'blue'],
-  ['Settings', 'Settings', Settings, 'slate'],
+const items: {
+  route: string;
+  label: string;
+  icon: LucideIcon;
+  tone: Tone;
+  roles?: OrgRole[];
+}[] = [
+  { route: 'ScanReceipt', label: 'Scan Receipt', icon: Camera, tone: 'purple' },
+  {
+    route: 'Approvals',
+    label: 'Approvals',
+    icon: CheckSquare,
+    tone: 'green',
+    roles: ['MANAGER', 'FINANCE_ADMIN'],
+  },
+  {
+    route: 'Accounts',
+    label: 'Chart of Accounts',
+    icon: BookOpen,
+    tone: 'amber',
+    roles: ['FINANCE_ADMIN'],
+  },
+  {
+    route: 'Policies',
+    label: 'Expense Policies',
+    icon: ShieldCheck,
+    tone: 'teal',
+    roles: ['MANAGER', 'FINANCE_ADMIN'],
+  },
+  {
+    route: 'People',
+    label: 'People & Invites',
+    icon: Users,
+    tone: 'blue',
+    roles: ['MANAGER', 'FINANCE_ADMIN'],
+  },
+  { route: 'Settings', label: 'Settings', icon: Settings, tone: 'slate' },
 ];
 
 export function MoreScreen() {
@@ -17,37 +67,53 @@ export function MoreScreen() {
   const me = useMe();
   const { signOut } = useSession();
   const name = me.data?.user.name ?? '';
-  const family = me.data?.family;
+  const org = me.data?.organization;
+  const visibleItems = items.filter(
+    (item) => !item.roles || (org && item.roles.includes(org.role)),
+  );
+
   return (
     <Screen title="More">
       <View
         accessible
-        accessibilityLabel={`Signed in as ${name}${family ? `, ${family.name}, ${family.role === 'ADMIN' ? 'Admin' : 'Member'}` : ''}`}
+        accessibilityLabel={`Signed in as ${name}${org ? `, ${org.name}, ${ROLE_LABEL[org.role]}` : ''}`}
         className="flex-row items-center gap-3 rounded-2xl border border-slate-200/70 bg-white p-4"
         style={cardShadow}
       >
         <Avatar name={name || '?'} size={48} />
         <View className="min-w-0 flex-1">
-          <Text numberOfLines={1} className="text-base font-semibold text-slate-900">{name}</Text>
-          {family ? (
+          <Text numberOfLines={1} className="text-base font-semibold text-slate-900">
+            {name}
+          </Text>
+          {org ? (
             <Text numberOfLines={1} className="text-xs text-slate-500">
-              {family.name} · {family.role === 'ADMIN' ? 'Admin' : 'Member'}
+              {org.name} · {ROLE_LABEL[org.role]}
             </Text>
           ) : null}
         </View>
       </View>
 
-      <View className="rounded-2xl border border-slate-200/70 bg-white p-2" style={cardShadow}>
-        {items.map(([route, label, icon, tone], i) => (
+      <View
+        className="rounded-2xl border border-slate-200/70 bg-white p-2"
+        style={cardShadow}
+      >
+        {visibleItems.map((item, i) => (
           <Pressable
-            key={route}
+            key={item.route}
             accessibilityRole="button"
-            accessibilityLabel={`Open ${label}`}
-            onPress={() => nav.navigate(route)}
-            className={`flex-row items-center gap-3 rounded-xl px-3 py-3.5 active:bg-slate-50 ${i > 0 ? 'border-t border-slate-100' : ''}`}
+            accessibilityLabel={`Open ${item.label}`}
+            onPress={() => nav.navigate(item.route)}
+            className={`flex-row items-center gap-3 rounded-xl px-3 py-3.5 active:bg-slate-50 ${
+              i > 0 ? 'border-t border-slate-100' : ''
+            }`}
           >
-            <IconTile icon={icon} tone={tone} />
-            <Text numberOfLines={2} className="flex-1 text-sm font-medium text-slate-800">{label}</Text>
+            <IconTile icon={item.icon} tone={item.tone} />
+            <Text
+              numberOfLines={2}
+              className="flex-1 text-sm font-medium text-slate-800"
+            >
+              {item.label}
+            </Text>
             <ChevronRight color={colors.chevron} size={18} />
           </Pressable>
         ))}
@@ -58,7 +124,9 @@ export function MoreScreen() {
           className="flex-row items-center gap-3 rounded-xl border-t border-slate-100 px-3 py-3.5 active:bg-rose-50"
         >
           <IconTile icon={LogOut} tone="red" />
-          <Text className="flex-1 text-sm font-medium text-rose-600">Log out</Text>
+          <Text className="flex-1 text-sm font-medium text-rose-600">
+            Log out
+          </Text>
         </Pressable>
       </View>
     </Screen>

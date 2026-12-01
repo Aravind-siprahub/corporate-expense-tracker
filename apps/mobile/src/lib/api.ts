@@ -2,9 +2,10 @@ import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 import { markSlow, markSlowDone } from './connection';
 import { TimeoutError, fetchWithTimeout } from './http';
+import type { Violation } from './types';
 
 // Where the API lives:
-//  - EXPO_PUBLIC_API_URL wins when set (eas.json sets it for preview and production builds; on a real phone in
+//  - EXPO_PUBLIC_API_URL wins when set (set it as an EAS environment variable for preview and production builds; on a real phone in
 //    development set it to your computer's LAN address, e.g. http://192.168.1.5:3001).
 //  - In development without it: the Android emulator reaches this computer at 10.0.2.2, iOS at localhost.
 //  - In a release build without it: fail closed. There is deliberately no built-in production address, so a
@@ -23,6 +24,8 @@ const REQUEST_TIMEOUT_MS = 45_000;
 const KEY = 'fet_token';
 let token: string | null = null;
 let onUnauthorized: (() => void) | null = null;
+
+export const getAuthToken = () => token;
 
 export const setUnauthorizedHandler = (fn: (() => void) | null) => {
   onUnauthorized = fn;
@@ -47,10 +50,18 @@ export async function saveToken(next: string | null) {
   }
 }
 
+export interface ApiErrorData {
+  message?: string;
+  code?: string;
+  problems?: { line: number; message: string }[];
+  details?: { violations?: Violation[] };
+}
+
 export class ApiError extends Error {
   constructor(
     public status: number,
     message: string,
+    public data?: ApiErrorData | null,
   ) {
     super(message);
   }
@@ -96,9 +107,48 @@ export async function api<T = unknown>(
   const refreshed = res.headers.get('x-refresh-token');
   if (refreshed) await saveToken(refreshed);
   if (res.status === 204) return undefined as T;
-  const data = await res.json().catch(() => null);
+  const data = (await res.json().catch(() => null)) as ApiErrorData | null;
   // Only our own API's "session expired" answer logs the user out.
   if (res.status === 401 && sentToken && sentToken === token && data?.code === 'SESSION_EXPIRED') onUnauthorized?.();
-  if (!res.ok) throw new ApiError(res.status, data?.message ?? 'Request failed');
+  if (!res.ok) throw new ApiError(res.status, data?.message ?? 'Request failed', data);
+  return data as T;
+}
+
+/** Uploads a multipart FormData payload (e.g. receipt image or PDF) with the current bearer token. */
+export async function apiUpload<T = unknown>(path: string, formData: FormData): Promise<T> {
+  const sentToken = token;
+  let res: Response;
+  try {
+    let slowReported = false;
+    res = await fetchWithTimeout(
+      API_URL + path,
+      {
+        method: 'POST',
+        headers: {
+          ...(sentToken ? { authorization: `Bearer ${sentToken}` } : {}),
+        },
+        body: formData,
+      },
+      {
+        timeoutMs: REQUEST_TIMEOUT_MS,
+        onSlow: () => {
+          slowReported = true;
+          markSlow();
+        },
+        onDone: () => {
+          if (slowReported) markSlowDone();
+        },
+      },
+    );
+  } catch (e) {
+    if (e instanceof TimeoutError) throw new ApiError(0, 'Uploading took too long. Please try again.');
+    if (__DEV__) console.warn('[upload] failed:', API_URL + path, String(e));
+    throw new ApiError(0, 'Cannot reach the server. Check your internet connection and try again.');
+  }
+  const refreshed = res.headers.get('x-refresh-token');
+  if (refreshed) await saveToken(refreshed);
+  const data = (await res.json().catch(() => null)) as ApiErrorData | null;
+  if (res.status === 401 && sentToken && sentToken === token && data?.code === 'SESSION_EXPIRED') onUnauthorized?.();
+  if (!res.ok) throw new ApiError(res.status, data?.message ?? 'Upload failed', data);
   return data as T;
 }

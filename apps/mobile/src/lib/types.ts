@@ -1,106 +1,384 @@
-export type Role = 'ADMIN' | 'MEMBER';
+import type { Tone } from '../ui';
+
+export type OrgRole = 'EMPLOYEE' | 'MANAGER' | 'FINANCE_ADMIN';
+
+export const ROLE_LABEL: Record<OrgRole, string> = {
+  EMPLOYEE: 'Employee',
+  MANAGER: 'Manager',
+  FINANCE_ADMIN: 'Finance admin',
+};
 
 export interface Me {
   user: { id: string; email: string; name: string };
-  family: { id: string; name: string; role: Role } | null;
-}
-
-export interface Category {
-  id: string;
-  name: string;
-  isDefault: boolean;
-}
-
-export interface Expense {
-  id: string;
-  amountPaise: number;
-  date: string;
-  paymentMethod: 'CASH' | 'UPI' | 'CARD' | 'BANK_TRANSFER';
-  note: string | null;
-  categoryId: string;
-  category: string;
-  userId: string;
-  by: string;
-  // The saved card / bank account used. Only present for the person who made the expense.
-  paymentMethodId?: string | null;
-  paymentMethodLabel?: string | null;
-  paymentMethodRemoved?: boolean;
-  alert?: { category: string; overByPaise: number } | null;
-}
-
-/** A card or bank account saved by the logged-in user. Numbers are always masked. */
-export interface SavedMethod {
-  id: string;
-  type: 'CARD' | 'BANK';
-  nickname: string | null;
-  cardType: 'CREDIT' | 'DEBIT' | null;
-  lastFour: string;
-  maskedNumber: string;
-  label: string;
-  isDefault: boolean;
-}
-
-export interface IncomeEntry {
-  id: string;
-  type: 'SALARY' | 'OTHER';
-  amountPaise: number;
-  month: string;
-  note: string | null;
-  userId: string;
-  createdById: string | null;
-  member: string;
-}
-
-export interface FamilyInfo {
-  id: string;
-  name: string;
-  members: { userId: string; name: string; email: string; role: Role; spentPaise: number }[];
-}
-
-export interface Summary {
-  month: string;
-  incomePaise: number;
-  expensesPaise: number;
-  remainingPaise: number;
-  savingsPaise?: number;
-  savingsRate?: number;
-  totalBudgetPaise: number | null;
-  remainingBudgetPaise?: number | null;
-  budgetAlerts?: {
-    overBudget: { categoryId: string; name: string; spentPaise: number; budgetPaise: number; overByPaise: number; percent: number }[];
-    nearBudget: { categoryId: string; name: string; spentPaise: number; budgetPaise: number; remainingPaise: number; percent: number }[];
-  };
-  byCategory: { categoryId: string; name: string; spentPaise: number; budgetPaise: number }[];
-  byMember: { userId: string; name: string; spentPaise: number }[];
-  recent: {
+  organization: {
     id: string;
-    date: string;
-    categoryId: string;
-    category: string;
-    by: string;
-    paymentMethod: string;
-    note: string | null;
-    amountPaise: number;
-  }[];
-  overBudget: { name: string; overByPaise: number }[];
-  previousMonth: {
-    month: string;
-    incomePaise: number;
-    expensesPaise: number;
-    changePaise: number;
-    changePercent: number | null;
-  };
+    name: string;
+    role: OrgRole;
+    memberId: string;
+  } | null;
 }
 
-export interface BudgetView {
-  month: string;
-  totalPaise: number | null;
-  categories: {
-    categoryId: string;
-    name: string;
-    budgetPaise: number;
-    spentPaise: number;
-    remainingPaise: number;
-    over: boolean;
+export interface OrgProfile {
+  id: string;
+  name: string;
+  legalName: string | null;
+  gstin: string | null;
+  defaultCurrency: string;
+  timezone: string;
+  autoApproveEnabled: boolean;
+}
+
+export type ExpenseStatus =
+  | 'DRAFT'
+  | 'NEEDS_CONFIRMATION'
+  | 'PENDING_APPROVAL'
+  | 'NEEDS_CLARIFICATION'
+  | 'APPROVED'
+  | 'REJECTED'
+  | 'WITHDRAWN';
+
+export const STATUS_LABEL: Record<ExpenseStatus, string> = {
+  DRAFT: 'Draft',
+  NEEDS_CONFIRMATION: 'Needs your confirmation',
+  PENDING_APPROVAL: 'Pending approval',
+  NEEDS_CLARIFICATION: 'Needs clarification',
+  APPROVED: 'Approved',
+  REJECTED: 'Rejected',
+  WITHDRAWN: 'Withdrawn',
+};
+
+export const STATUS_TONE: Record<ExpenseStatus, Tone> = {
+  DRAFT: 'slate',
+  NEEDS_CONFIRMATION: 'amber',
+  PENDING_APPROVAL: 'blue',
+  NEEDS_CLARIFICATION: 'amber',
+  APPROVED: 'green',
+  REJECTED: 'red',
+  WITHDRAWN: 'slate',
+};
+
+export const PAYMENT_LABEL: Record<string, string> = {
+  CASH: 'Cash',
+  UPI: 'UPI',
+  CARD: 'Card',
+  BANK_TRANSFER: 'Bank transfer',
+  COMPANY_CARD: 'Company card',
+  OTHER: 'Other',
+};
+
+export const EDITABLE_STATUSES: ExpenseStatus[] = [
+  'DRAFT',
+  'NEEDS_CONFIRMATION',
+  'PENDING_APPROVAL',
+  'NEEDS_CLARIFICATION',
+];
+
+export const ACTION_LABEL: Record<string, string> = {
+  'expense.created': 'Created',
+  'expense.created_from_receipt': 'Created from scanned receipt',
+  'expense.created_from_text': 'Created from chat message',
+  'expense.confirmed': 'Confirmed by employee',
+  'expense.updated': 'Edited',
+  'expense.submitted': 'Submitted for approval',
+  'expense.withdrawn': 'Withdrawn',
+  'expense.routed': 'Sent for approval',
+  'expense.approved': 'Approved',
+  'expense.rejected': 'Rejected',
+  'expense.clarification_requested': 'Question asked',
+  'expense.auto_approved': 'Approved automatically',
+  'expense.discarded': 'Discarded',
+  'expense.deleted': 'Deleted',
+  'receipt.attached': 'Receipt attached',
+};
+
+export interface ReceiptSummary {
+  id: string;
+  mimeType: string;
+  sizeBytes: number;
+  sha256: string;
+  pageCount: number;
+  extractionStatus: 'PENDING' | 'DONE' | 'FAILED';
+  extractionModel: string | null;
+  createdAt: string;
+}
+
+export interface ExpenseRow {
+  id: string;
+  status: ExpenseStatus;
+  merchant: string;
+  expenseDate: string;
+  amountMinor: number;
+  currency: string;
+  paymentMethod: string;
+  glAccountId: string | null;
+  glAccount: { id: string; code: string; name: string; active: boolean } | null;
+  businessPurpose: string;
+  projectRef: string | null;
+  supplierGstin: string | null;
+  invoiceNumber: string | null;
+  taxCgstMinor: number | null;
+  taxSgstMinor: number | null;
+  taxIgstMinor: number | null;
+  taxTotalMinor: number | null;
+  sourceChannel: string;
+  aiConfidence?: number | null;
+  fieldConfidence?: Record<string, number> | null;
+  aiExtractedJson?: {
+    model?: string | null;
+    fields?: Record<string, unknown>;
+    suggestedAccount?: { code: string; reason: string; confidence: number } | null;
+    flags?: string[];
+  } | null;
+  receipts?: ReceiptSummary[];
+  submittedAt: string | null;
+  createdAt: string;
+  updatedAt?: string;
+  submitter: { id: string; name: string; email: string };
+}
+
+export interface ApprovalRecord {
+  decision: 'APPROVED' | 'REJECTED' | 'NEEDS_CLARIFICATION';
+  tier: 'MANAGER' | 'FINANCE' | 'SYSTEM';
+  comment: string | null;
+  decidedAt: string;
+  decidedBy: string;
+}
+
+export type PolicySeverity = 'WARN' | 'REQUIRE_REVIEW' | 'BLOCK';
+
+export type PolicyType =
+  | 'PER_EXPENSE_LIMIT'
+  | 'DAILY_LIMIT'
+  | 'RECEIPT_REQUIRED_ABOVE'
+  | 'GST_REQUIRED_ABOVE'
+  | 'APPROVAL_THRESHOLD'
+  | 'DUPLICATE_WINDOW';
+
+export interface Violation {
+  policyName: string;
+  policyVersion: number;
+  code: string;
+  message: string;
+  severity: PolicySeverity;
+}
+
+export interface ExpenseDetail extends ExpenseRow {
+  canDecide: boolean;
+  waitingFor: string | null;
+  noEligibleApprover: boolean;
+  approvals: ApprovalRecord[];
+  policyCheck: {
+    preview: boolean;
+    blocked: boolean;
+    violations: Violation[];
+  };
+  timeline: {
+    at: string;
+    action: string;
+    actor: string;
+    before: unknown;
+    after: unknown;
   }[];
+}
+
+export interface ExpensePage {
+  items: ExpenseRow[];
+  page: number;
+  limit: number;
+  total: number;
+}
+
+export interface GlAccount {
+  id: string;
+  code: string;
+  name: string;
+  description: string | null;
+  parentId: string | null;
+  active: boolean;
+  expenseCount: number;
+}
+
+export interface Policy {
+  id: string;
+  name: string;
+  type: PolicyType;
+  params: Record<string, number>;
+  severity: PolicySeverity;
+  glAccountId: string | null;
+  glAccount: { code: string; name: string } | null;
+  active: boolean;
+  version: number;
+}
+
+export interface ApprovalQueueItem {
+  id: string;
+  status: ExpenseStatus;
+  merchant: string;
+  expenseDate: string;
+  amountMinor: number;
+  businessPurpose: string;
+  submittedAt: string | null;
+  submitter: { id: string; name: string };
+  flag: PolicySeverity | null;
+  decision?: 'APPROVED' | 'REJECTED' | 'NEEDS_CLARIFICATION';
+  comment?: string | null;
+  decidedAt?: string;
+}
+
+export interface ApprovalQueuePage {
+  items: ApprovalQueueItem[];
+  page: number;
+  limit: number;
+  total: number;
+}
+
+export interface Person {
+  id: string;
+  name: string;
+  email: string;
+  role: OrgRole;
+  managerId: string | null;
+  employeeCode: string | null;
+  active: boolean;
+}
+
+export interface Invite {
+  id: string;
+  email: string;
+  role: OrgRole;
+  expiresAt: string;
+}
+
+export interface LinkedChannel {
+  id: string;
+  channel: 'WHATSAPP' | 'SLACK' | 'EMAIL' | 'CONSOLE';
+  account: string;
+  verifiedAt: string;
+}
+
+export interface AiAccuracy {
+  confirmed: number;
+  untouched: number;
+  perField: Record<string, { compared: number; unchanged: number; pct: number | null }>;
+  account: { suggested: number; accepted: number; pct: number | null };
+}
+
+export interface UploadReceiptResponse {
+  id: string;
+  status: 'PENDING' | 'DONE' | 'FAILED';
+  mimeType: string;
+  sizeBytes: number;
+  sha256: string;
+  pageCount: number;
+  message?: string;
+}
+
+export interface ExtractionResponse {
+  id: string;
+  status: 'PENDING' | 'DONE' | 'FAILED';
+  mimeType: string;
+  sizeBytes: number;
+  sha256: string;
+  pageCount: number;
+  expenseId: string | null;
+  model: string | null;
+  fields: {
+    merchant: string | null;
+    expenseDate: string | null;
+    amountMinor: number | null;
+    currency: string;
+    supplierGstin: string | null;
+    invoiceNumber: string | null;
+    paymentMethod?: string | null;
+    taxCgstMinor: number | null;
+    taxSgstMinor: number | null;
+    taxIgstMinor: number | null;
+    taxTotalMinor: number | null;
+  } | null;
+  fieldConfidence: Record<string, number> | null;
+  overallConfidence: number | null;
+  suggestedAccount: {
+    id: string;
+    code: string;
+    name: string;
+    reason: string;
+    confidence: number;
+  } | null;
+  flags: string[];
+  message: string | null;
+}
+
+export const POLICY_TYPES: Record<
+  PolicyType,
+  {
+    label: string;
+    field: 'maxAmountMinor' | 'aboveMinor' | 'days';
+    valueLabel: string;
+    unit: 'inr' | 'days';
+    help: string;
+  }
+> = {
+  PER_EXPENSE_LIMIT: {
+    label: 'Per-expense limit',
+    field: 'maxAmountMinor',
+    valueLabel: 'Maximum per expense (₹)',
+    unit: 'inr',
+    help: 'Flag or block a single expense above this amount.',
+  },
+  DAILY_LIMIT: {
+    label: 'Daily total limit',
+    field: 'maxAmountMinor',
+    valueLabel: 'Maximum per day (₹)',
+    unit: 'inr',
+    help: "Counts the person's other submitted expenses on the same date.",
+  },
+  RECEIPT_REQUIRED_ABOVE: {
+    label: 'Receipt required above',
+    field: 'aboveMinor',
+    valueLabel: 'Require a receipt above (₹)',
+    unit: 'inr',
+    help: 'An expense above this amount must have a receipt attached.',
+  },
+  GST_REQUIRED_ABOVE: {
+    label: 'Supplier GSTIN required above',
+    field: 'aboveMinor',
+    valueLabel: 'Require GSTIN above (₹)',
+    unit: 'inr',
+    help: "An expense above this amount must include the supplier's 15-character GSTIN.",
+  },
+  APPROVAL_THRESHOLD: {
+    label: 'Approval threshold',
+    field: 'aboveMinor',
+    valueLabel: 'Require human approval above (₹)',
+    unit: 'inr',
+    help: 'Above this amount a manager must approve (never auto-approved).',
+  },
+  DUPLICATE_WINDOW: {
+    label: 'Possible duplicate check',
+    field: 'days',
+    valueLabel: 'Look within (days, 1 to 30)',
+    unit: 'days',
+    help: 'Flags the same person claiming the same amount at the same merchant within this many days.',
+  },
+};
+
+export const SEVERITY_LABEL: Record<PolicySeverity, string> = {
+  WARN: 'Warning',
+  REQUIRE_REVIEW: 'Requires review',
+  BLOCK: 'Block submission',
+};
+
+export const SEVERITY_HELP: Record<PolicySeverity, string> = {
+  WARN: 'Shown on the expense, but does not stop automatic approval.',
+  REQUIRE_REVIEW: 'Can be submitted, and a manager must review it (never approved automatically).',
+  BLOCK: 'Cannot be submitted until the employee fixes it.',
+};
+
+/** Optional tax field: "" gives null, "180.50" gives 18050 paise, an invalid entry gives undefined. */
+export function toMinorOptional(text: string): number | null | undefined {
+  const t = text.replace(/,/g, '').trim();
+  if (!t) return null;
+  const n = Number(t);
+  if (!Number.isFinite(n) || n < 0) return undefined;
+  return Math.round(n * 100);
 }
