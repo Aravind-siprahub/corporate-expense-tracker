@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Camera, FileUp, Loader2, RefreshCw, ShieldAlert, Sparkles } from 'lucide-react';
 import { api, apiUpload } from '../../../_lib/api';
-import type { ExpenseRow } from '../../../_lib/expense';
+import { describeFlag, isHiddenFlag, type ExpenseRow } from '../../../_lib/expense';
 import { ExpenseForm, LOW_CONFIDENCE_THRESHOLD, type ExpenseValues } from '../../../_components/ExpenseForm';
 import { ReceiptPreview } from '../../../_components/ReceiptPreview';
 import { Notice, PageHeader, Panel, btn, btnGhost } from '../../../_components/Shell';
@@ -266,7 +266,7 @@ export default function ScanReceiptPage() {
 
             {extraction.flags.length > 0 && (
               <div className="space-y-2">
-                {extraction.flags.map((flag) => (
+                {extraction.flags.filter((flag) => !isHiddenFlag(flag)).map((flag) => (
                   <div
                     key={flag}
                     className={`flex items-start gap-2.5 rounded-xl border p-3 text-xs ${
@@ -278,7 +278,7 @@ export default function ScanReceiptPage() {
                     <ShieldAlert size={16} className="mt-0.5 shrink-0" />
                     <div>
                       <span className="font-mono font-semibold">{flag}</span>:{' '}
-                      {FLAG_MESSAGES[flag] ?? 'Please review this field carefully.'}
+                      {describeFlag(flag, extraction.flags, FLAG_MESSAGES, 'Please review this field carefully.')}
                     </div>
                   </div>
                 ))}

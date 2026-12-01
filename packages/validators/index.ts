@@ -331,6 +331,8 @@ export const ReceiptExtractedFieldsSchema = z
     taxSgstMinor: z.number().int().min(0).max(2_000_000_000).nullable(),
     taxIgstMinor: z.number().int().min(0).max(2_000_000_000).nullable(),
     taxTotalMinor: z.number().int().min(0).max(2_000_000_000).nullable(),
+    // The amount before tax, when the receipt prints it. Used only to check that the total adds up. Optional for older receipts.
+    subtotalMinor: z.number().int().min(0).max(2_000_000_000).nullable().optional(),
   })
   .strict();
 export type ReceiptExtractedFields = z.infer<typeof ReceiptExtractedFieldsSchema>;
@@ -348,6 +350,7 @@ export const ReceiptFieldConfidenceSchema = z
     taxSgstMinor: confidence,
     taxIgstMinor: confidence,
     taxTotalMinor: confidence,
+    subtotalMinor: confidence.optional(),
   })
   .strict();
 export type ReceiptFieldConfidence = z.infer<typeof ReceiptFieldConfidenceSchema>;

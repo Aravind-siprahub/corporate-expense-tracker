@@ -75,6 +75,33 @@ describe('AI receipt extractor unit tests', () => {
       assert.ok(r.flags.includes('INVALID_GSTIN'));
     });
 
+    it('keeps the GSTIN the receipt printed, as a flag, when its checksum fails', () => {
+      const r = sanitizeExtraction(validRaw({ supplierGstin: '37ABCTS1234K1ZB' }), { accounts: ACCOUNTS, timezone: 'Asia/Kolkata', now: FIXED_NOW });
+      assert.equal(r.fields.supplierGstin, null);
+      assert.ok(r.flags.includes('INVALID_GSTIN'));
+      assert.ok(r.flags.includes('PRINTED_GSTIN:37ABCTS1234K1ZB'));
+    });
+
+    it('flags a total that does not equal subtotal plus tax, and lowers the amount confidence, without changing the amount', () => {
+      // The Swapna Restaurant bill: items 3,520.00 + tax 176.00 = 3,696.00, but a "round off" line made the grand total 5,000.00.
+      const r = sanitizeExtraction(validRaw({ amountMinor: 500_000, subtotalMinor: 352_000, taxCgstMinor: 8_800, taxSgstMinor: 8_800, taxTotalMinor: 17_600 }), {
+        accounts: ACCOUNTS,
+        timezone: 'Asia/Kolkata',
+        now: FIXED_NOW,
+      });
+      assert.equal(r.fields.amountMinor, 500_000);
+      assert.ok(r.flags.includes('TOTAL_MISMATCH'));
+      assert.ok(r.flags.includes('EXPECTED_TOTAL:369600'));
+      assert.ok(r.fieldConfidence.amountMinor <= 0.5);
+    });
+
+    it('accepts a total within normal rounding of subtotal plus tax, and receipts without a subtotal', () => {
+      const ok = sanitizeExtraction(validRaw({ amountMinor: 118_000, subtotalMinor: 100_040 }), { accounts: ACCOUNTS, timezone: 'Asia/Kolkata', now: FIXED_NOW });
+      assert.ok(!ok.flags.includes('TOTAL_MISMATCH'));
+      const none = sanitizeExtraction(validRaw(), { accounts: ACCOUNTS, timezone: 'Asia/Kolkata', now: FIXED_NOW });
+      assert.ok(!none.flags.includes('TOTAL_MISMATCH'));
+    });
+
     it('tax mismatch (CGST + SGST != total, or both IGST and CGST, or tax > amount) clears tax fields, lowers confidence, and flags TAX_MISMATCH', () => {
       const mismatch = sanitizeExtraction(
         validRaw({ taxCgstMinor: 5_000, taxSgstMinor: 5_000, taxTotalMinor: 18_000 }),

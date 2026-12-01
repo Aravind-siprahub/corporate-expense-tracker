@@ -24,6 +24,7 @@ import type {
   UploadReceiptResponse,
 } from '../lib/types';
 import { DuplicateNotice, ReceiptPreview, ViolationList } from '../CorpWidgets';
+import { describeFlag, isHiddenFlag } from '../lib/flags';
 import {
   CorporateExpenseForm,
   LOW_CONFIDENCE_THRESHOLD,
@@ -303,7 +304,7 @@ export function ScanReceiptScreen() {
             </View>
           )}
 
-          {extraction.flags.map((f) => (
+          {extraction.flags.filter((f) => !isHiddenFlag(f)).map((f) => (
             <View
               key={f}
               className={`flex-row items-start gap-2.5 rounded-xl border p-3 ${
@@ -318,7 +319,7 @@ export function ScanReceiptScreen() {
               />
               <Text className="flex-1 text-xs text-slate-800">
                 <Text className="font-mono font-semibold">{f}</Text>:{' '}
-                {FLAG_TEXT[f] ?? 'Please review this field carefully.'}
+                {describeFlag(f, extraction.flags, FLAG_TEXT, 'Please review this field carefully.')}
               </Text>
             </View>
           ))}
@@ -462,7 +463,7 @@ export function ConfirmExpenseScreen() {
         )}
       </Panel>
 
-      {flags.map((f) => (
+      {flags.filter((f) => !isHiddenFlag(f)).map((f) => (
         <View
           key={f}
           className={`flex-row items-start gap-2.5 rounded-xl border p-3 ${
@@ -476,7 +477,7 @@ export function ConfirmExpenseScreen() {
             color={f === 'PROMPT_INJECTION' ? colors.danger : colors.warn}
           />
           <Text className="flex-1 text-xs text-slate-800">
-            {FLAG_TEXT[f] ?? 'Please review this carefully.'}
+            {describeFlag(f, flags, FLAG_TEXT, 'Please review this carefully.')}
           </Text>
         </View>
       ))}

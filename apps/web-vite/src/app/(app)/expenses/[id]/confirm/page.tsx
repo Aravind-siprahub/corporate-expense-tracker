@@ -2,7 +2,7 @@ import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Camera, ShieldAlert, ShieldCheck, Sparkles, Trash2 } from 'lucide-react';
 import { api, ApiError } from '../../../../_lib/api';
-import type { ExpenseDetail } from '../../../../_lib/expense';
+import { describeFlag, isHiddenFlag, type ExpenseDetail } from '../../../../_lib/expense';
 import { ExpenseForm, LOW_CONFIDENCE_THRESHOLD, type ExpenseValues } from '../../../../_components/ExpenseForm';
 import { ReceiptPreview } from '../../../../_components/ReceiptPreview';
 import { ViolationList } from '../../../../_components/Violations';
@@ -109,10 +109,10 @@ export default function ConfirmExpensePage() {
         </div>
 
         <div className="space-y-4 lg:col-span-3">
-          {flags.map((f) => (
+          {flags.filter((f) => !isHiddenFlag(f)).map((f) => (
             <div key={f} className={`flex items-start gap-2.5 rounded-xl border p-3 text-sm ${f === 'PROMPT_INJECTION' ? 'border-rose-300 bg-rose-50 text-rose-900' : 'border-amber-200 bg-amber-50 text-amber-900'}`}>
               <ShieldAlert size={16} className="mt-0.5 shrink-0" />
-              <span>{FLAG_TEXT[f] ?? 'Please review this carefully.'}</span>
+              <span>{describeFlag(f, flags, FLAG_TEXT, 'Please review this carefully.')}</span>
             </div>
           ))}
           {lowCount > 0 && (
