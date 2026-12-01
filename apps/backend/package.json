@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0",
+    "@napi-rs/canvas": "^1.2.1",
     "@repo/db": "workspace:*",
     "@repo/validators": "workspace:*",
     "bcryptjs": "^3.0.3",
@@ -19,7 +20,9 @@
     "express-rate-limit": "^8.7.4",
     "helmet": "^8.3.0",
     "jsonwebtoken": "^9.0.3",
-    "multer": "^2.5.0"
+    "multer": "^2.5.0",
+    "pdfjs-dist": "^6.5.438",
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
     "@repo/eslint-config": "workspace:*",
