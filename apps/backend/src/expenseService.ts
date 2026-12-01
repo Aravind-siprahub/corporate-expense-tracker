@@ -153,7 +153,9 @@ export async function createFromReceipt(
     throw new HttpError(400, 'amountMinor: Enter an amount greater than zero');
   }
 
-  const paymentMethod = body.paymentMethod ?? 'UPI';
+  // The employee's choice wins, then what the receipt itself shows. If neither is known it is recorded as OTHER,
+  // never as a guessed method.
+  const paymentMethod = body.paymentMethod ?? ext?.fields.paymentMethod ?? 'OTHER';
   const businessPurpose = (body.businessPurpose ?? `Receipt from ${merchant}`).trim().slice(0, 300);
   if (businessPurpose.length < 3) throw new HttpError(400, 'businessPurpose: Enter the business purpose');
 

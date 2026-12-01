@@ -317,6 +317,8 @@ export const ReceiptExtractedFieldsSchema = z
     currency: z.string().trim().toUpperCase().length(3).default('INR'),
     supplierGstin: z.string().trim().toUpperCase().max(20).nullable(),
     invoiceNumber: z.string().trim().min(1).max(60).nullable(),
+    // Only when the receipt itself shows how it was paid. Optional so receipts read before this existed still load.
+    paymentMethod: CorpPaymentMethodSchema.nullable().optional(),
     taxCgstMinor: z.number().int().min(0).max(2_000_000_000).nullable(),
     taxSgstMinor: z.number().int().min(0).max(2_000_000_000).nullable(),
     taxIgstMinor: z.number().int().min(0).max(2_000_000_000).nullable(),
@@ -333,6 +335,7 @@ export const ReceiptFieldConfidenceSchema = z
     currency: confidence,
     supplierGstin: confidence,
     invoiceNumber: confidence,
+    paymentMethod: confidence.optional(),
     taxCgstMinor: confidence,
     taxSgstMinor: confidence,
     taxIgstMinor: confidence,

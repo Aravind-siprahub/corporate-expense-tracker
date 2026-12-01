@@ -151,3 +151,64 @@ export function makeStorageKey(organizationId: string, ext: string): string {
 }
 
 export const storage: ReceiptStorage = new LocalDiskStorage();
+
+/** Smallest picture that could possibly hold readable receipt text. */
+export const RECEIPT_MIN_IMAGE_PX = 200;
+
+/** Reads the pixel size from the file header (PNG, JPEG, WebP). Returns null when the header cannot be read. */
+export function readImageSize(buf: Buffer, mime: AllowedReceiptMime): { width: number; height: number } | null {
+  try {
+    if (mime === 'image/png') {
+      if (buf.length < 24) return null;
+      return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+    }
+    if (mime === 'image/jpeg') {
+      let i = 2;
+      while (i + 9 < buf.length) {
+        if (buf[i] !== 0xff) {
+          i++;
+          continue;
+        }
+        const marker = buf[i + 1];
+        if (marker === 0xff) {
+          i++;
+          continue;
+        }
+        // Start-of-frame markers carry the size (not C4, C8 or CC).
+        if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+          return { height: buf.readUInt16BE(i + 5), width: buf.readUInt16BE(i + 7) };
+        }
+        if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+          i += 2;
+          continue;
+        }
+        i += 2 + buf.readUInt16BE(i + 2);
+      }
+      return null;
+    }
+    if (mime === 'image/webp') {
+      const kind = buf.subarray(12, 16).toString('ascii');
+      if (kind === 'VP8 ') return { width: buf.readUInt16LE(26) & 0x3fff, height: buf.readUInt16LE(28) & 0x3fff };
+      if (kind === 'VP8L') {
+        const b = buf.readUInt32LE(21);
+        return { width: (b & 0x3fff) + 1, height: ((b >> 14) & 0x3fff) + 1 };
+      }
+      if (kind === 'VP8X') return { width: buf.readUIntLE(24, 3) + 1, height: buf.readUIntLE(27, 3) + 1 };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/**
+ * Checks that a stored receipt could actually be read, before any reading (OCR / AI) is attempted.
+ * Returns a short reason code, or null when the file looks fine. PDFs are checked at upload (header and page count).
+ */
+export function receiptReadabilityProblem(buf: Buffer, mime: AllowedReceiptMime): 'UNREADABLE_IMAGE' | 'IMAGE_TOO_SMALL' | null {
+  if (mime === 'application/pdf') return null;
+  const size = readImageSize(buf, mime);
+  if (!size || size.width < 1 || size.height < 1) return 'UNREADABLE_IMAGE';
+  if (size.width < RECEIPT_MIN_IMAGE_PX || size.height < RECEIPT_MIN_IMAGE_PX) return 'IMAGE_TOO_SMALL';
+  return null;
+}

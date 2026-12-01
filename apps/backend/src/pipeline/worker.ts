@@ -2,7 +2,7 @@
 // which matters on the small connection pool of a hosted database). One process runs the worker; it takes the oldest
 // waiting messages, processes them one at a time, and retries a failed message a few times before apologising.
 import prisma from '@repo/db';
-import { getAdapter } from '../channels/types';
+import { getAdapter, simulatorEnabled } from '../channels/types';
 import { FAILED_APOLOGY } from './format';
 import { processMessage } from './process';
 
@@ -13,12 +13,16 @@ export type Handler = (id: string) => Promise<unknown>;
 
 /** Marks up to `limit` waiting messages as being processed and returns their ids, oldest first. */
 export async function claimBatch(limit = 5): Promise<string[]> {
+  // Simulator messages belong to the process that has the simulator switched on. Any other server sharing this
+  // database (a second dev server, production) must leave them alone.
+  const consoleOk = simulatorEnabled();
   const rows = await prisma.$queryRaw<{ id: string }[]>`
     UPDATE "InboundMessage" SET "status" = 'PROCESSING', "attempts" = "attempts" + 1, "claimedAt" = now()
     WHERE "id" IN (
       SELECT "id" FROM "InboundMessage"
-      WHERE ("status" = 'RECEIVED' AND "runAfter" <= now())
-         OR ("status" = 'PROCESSING' AND "claimedAt" < now() - (${STUCK_MINUTES} * interval '1 minute'))
+      WHERE (("status" = 'RECEIVED' AND "runAfter" <= now())
+         OR ("status" = 'PROCESSING' AND "claimedAt" < now() - (${STUCK_MINUTES} * interval '1 minute')))
+        AND ("channel" <> 'CONSOLE' OR ${consoleOk})
       ORDER BY "createdAt" ASC
       LIMIT ${limit}
       FOR UPDATE SKIP LOCKED

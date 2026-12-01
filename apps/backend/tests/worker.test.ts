@@ -31,7 +31,10 @@ describe('the message queue worker', () => {
     await prisma.inboundMessage.updateMany({ where: { status: 'RECEIVED', id: { notIn: made }, providerMessageId: { startsWith: 'w-' } }, data: { status: 'DONE' } });
   };
 
-  before(drain);
+  before(async () => {
+    process.env.ENABLE_DEV_SIMULATOR = 'true'; // these tests use simulator messages
+    await drain();
+  });
   after(async () => {
     await prisma.inboundMessage.deleteMany({ where: { id: { in: made } } });
     await prisma.$disconnect();

@@ -7,7 +7,7 @@ import { HttpError, requireOrg, wrap } from '../../lib';
 import { clientIp } from '../../audit';
 import { visibleMemberIds } from '../../rbac';
 import { RECEIPT_MAX_BYTES, storage } from '../../storage';
-import { runExtractionForReceipt, storeReceipt } from '../../receiptService';
+import { failureMessage, runExtractionForReceipt, storeReceipt } from '../../receiptService';
 
 export const receipts = Router();
 
@@ -109,7 +109,7 @@ receipts.post(
       pageCount: processed.pageCount,
       message:
         processed.extractionStatus === 'FAILED'
-          ? 'Could not read this receipt automatically. Please fill in the details by hand; your receipt is still attached.'
+          ? failureMessage(processed.extractedJson)
           : undefined,
     });
   }),
@@ -162,7 +162,7 @@ receipts.post(
       status: processed.extractionStatus,
       message:
         processed.extractionStatus === 'FAILED'
-          ? 'Could not read this receipt automatically. Please fill in the details by hand; your receipt is still attached.'
+          ? failureMessage(processed.extractedJson)
           : undefined,
     });
   }),
@@ -224,10 +224,7 @@ receipts.get(
       overallConfidence: parsed?.overallConfidence ?? null,
       suggestedAccount,
       flags: parsed?.flags ?? [],
-      message:
-        r.extractionStatus === 'FAILED'
-          ? 'Could not read this receipt automatically. Please fill in the details by hand; your receipt is still attached.'
-          : null,
+      message: r.extractionStatus === 'FAILED' ? failureMessage(r.extractedJson) : null,
     });
   }),
 );
