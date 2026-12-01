@@ -169,6 +169,38 @@ Accounting and ERP integrations, company cards, advanced analytics, automated pa
 | Super admin, multi-company | F | after POC |
 | Payments, ERP, card feeds | F | after POC |
 
+### 6.2 Implementation status and test results (as built, 1 Dec 2026)
+
+Build phases (numbered by delivery order in the repository, not by the plan phases above): 1 isolation, 3 to 4 organisations, roles, hierarchy, invites and audit log, 5 manual expenses, 6 Chart of Accounts, 7 policies, 8 manager approval, 9 AI receipt reading, 10 employee confirmation, 13 common processing pipeline for all channels, and **14 hardening (this section)**. Phases 11 (WhatsApp) and 12 are not yet delivered.
+
+**Phase 14 as built**
+- **Receipt storage:** receipts are written through one storage layer, to a private local folder or an S3-compatible bucket (`S3_*` settings). File types are verified from the bytes, not the name; limit 10 MB and 5 PDF pages.
+- **Encryption:** AES-256-GCM per file, with a fresh IV and an authentication tag, so a changed or unreadable file is detected. The key is `RECEIPT_ENCRYPTION_KEY` (32 random bytes, base64) with a key id, and a previous key can be kept for rotation. Files stored before the key was set remain readable.
+- **Retention:** each organisation can set a receipt retention period. A job (`RETENTION_JOB_ENABLED`) removes the stored file only, keeps the record and marks `fileDeletedAt`, and never crosses organisations.
+- **Audit integrity:** each audit entry carries the hash of the one before it, per organisation, and `GET /corp/audit/verify` recomputes the chain. Entries from before the chain existed are reported separately as unchained.
+- **Duplicates:** same file (hash) or same supplier GSTIN and invoice number, looked up only inside the organisation, shown as a warning on both web and mobile.
+
+**Test results**
+
+| Check | Result |
+|---|---|
+| Backend suite (all `tests/**/*.test.ts`, run one at a time) | 332 of 332 passed, 0 failed, 0 skipped |
+| Web tests | 38 of 38 passed |
+| Mobile tests | 6 of 6 passed |
+| Type checks (backend, web, mobile), mobile lint | clean |
+| Application isolation check (corporate vs family app) | passed |
+| Groq reading, clear receipt, PDF, JPEG and PNG | all three read correctly: City Mart Supermarket, 657.30 INR, 24 Nov 2026, confidence 0.95; expense created as "needs confirmation" |
+| Groq reading, blurry JPEG | nothing invented: flagged `UNREADABLE`, no expense created, the screen asks for a clearer photo or manual entry with the receipt kept |
+| Encryption, checked on disk (JPEG, PDF, PNG) | stored file starts with the `RCP1` marker, differs from the original, and downloads back byte for byte identical |
+| Audit chain on the three real organisations | verified, no breaks |
+| Real phone (Android, Expo Go) | gallery or file upload read a Reliance Smart receipt (642.60 INR) and opened the confirm screen; duplicate warning shown for the same receipt; discard worked; the camera opens from "Take photo" |
+
+**Known gaps**
+- Camera capture of a live photo on the phone was not completed here, because the camera would photograph whatever is in front of it and send it to Groq. The camera screen opens, and a captured photo goes through the same upload as a gallery image.
+- `RECEIPT_ENCRYPTION_KEY` is not set in the local `.env`, so receipts stored there are not encrypted until it is set. Encryption was tested with a key set for the test run only.
+- The S3 storage is covered by automated tests only, not checked against a live bucket.
+- Phases 11 (WhatsApp) and 12, and the plan phases for Slack, email and SMS, are pending.
+
 ---
 
 ## 7. Technical architecture

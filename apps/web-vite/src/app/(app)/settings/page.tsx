@@ -1,7 +1,7 @@
 import { useNavigate } from 'react-router-dom';
 import { useEffect, useState, type FormEvent } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Check, Eye, EyeOff, LogOut, User } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Archive, Check, Eye, EyeOff, LogOut, User } from 'lucide-react';
 import { api, setToken } from '../../_lib/api';
 import { Label, Loading, Notice, PageHeader, Panel, btn, btnGhost, input, useMe } from '../../_components/Shell';
 import { SettingsArt } from '../../_components/Illustrations';
@@ -38,6 +38,57 @@ function PasswordField({
         {show ? <EyeOff size={17} /> : <Eye size={17} />}
       </button>
     </div>
+  );
+}
+
+interface Retention {
+  receiptRetentionDays: number | null;
+  chatRetentionDays: number | null;
+  minDays: number;
+  maxDays: number;
+}
+
+/** Finance admin: how long receipt files and chat message contents are kept. Empty means keep. */
+function RetentionPanel() {
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: ['retention'], queryFn: () => api<Retention>('GET', '/corp/organization/retention') });
+  const [receipts, setReceipts] = useState('');
+  const [chat, setChat] = useState('');
+  const [saved, setSaved] = useState(false);
+  useEffect(() => {
+    if (!q.data) return;
+    setReceipts(q.data.receiptRetentionDays?.toString() ?? '');
+    setChat(q.data.chatRetentionDays?.toString() ?? '');
+  }, [q.data]);
+  const toDays = (v: string) => (v.trim() === '' ? null : Number(v));
+  const save = useMutation({
+    mutationFn: () => api('PATCH', '/corp/organization/retention', { receiptRetentionDays: toDays(receipts), chatRetentionDays: toDays(chat) }),
+    onSuccess: () => {
+      setSaved(true);
+      qc.invalidateQueries({ queryKey: ['retention'] });
+    },
+  });
+  return (
+    <Panel title="Keeping receipts and messages" icon={Archive} tone="slate">
+      <Notice error={save.error} />
+      {saved && <Notice tone="success"><span className="flex items-center gap-2"><Check size={16} /> Saved.</span></Notice>}
+      <p className="mb-3 text-xs text-slate-500">
+        Leave a box empty to keep everything. Otherwise receipt files are removed after that many days once their expense is finished, and chat messages lose their text. The expense records and audit history are never removed.
+      </p>
+      <form className="grid gap-4 sm:grid-cols-2" onSubmit={(e: FormEvent) => { e.preventDefault(); setSaved(false); save.mutate(); }}>
+        <div>
+          <Label>Keep receipt files for (days)</Label>
+          <input className={input} type="number" min={q.data?.minDays ?? 30} max={q.data?.maxDays ?? 3650} value={receipts} onChange={(e) => setReceipts(e.target.value)} placeholder="Keep" />
+        </div>
+        <div>
+          <Label>Keep chat message text for (days)</Label>
+          <input className={input} type="number" min={q.data?.minDays ?? 30} max={q.data?.maxDays ?? 3650} value={chat} onChange={(e) => setChat(e.target.value)} placeholder="Keep" />
+        </div>
+        <div className="sm:col-span-2">
+          <button className={btn} disabled={save.isPending || q.isLoading}>{save.isPending ? 'Saving…' : 'Save'}</button>
+        </div>
+      </form>
+    </Panel>
   );
 }
 
@@ -136,6 +187,12 @@ export default function Settings() {
           <SettingsArt className="h-56 w-72" />
         </div>
       </div>
+
+      {isAdmin && (
+        <div className="mt-5 lg:max-w-[60%]">
+          <RetentionPanel />
+        </div>
+      )}
 
       <div className="mt-5 lg:max-w-[60%]">
         <InstallPanel />

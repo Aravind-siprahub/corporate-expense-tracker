@@ -4,7 +4,8 @@ import rateLimit from 'express-rate-limit';
 import prisma from '@repo/db';
 import { ReceiptExtractionResultSchema, type ReceiptExtractionResult } from '@repo/validators';
 import { HttpError, requireOrg, wrap } from '../../lib';
-import { clientIp } from '../../audit';
+import { audit, clientIp } from '../../audit';
+import { findSameFileUploads } from '../../duplicates';
 import { visibleMemberIds } from '../../rbac';
 import { RECEIPT_MAX_BYTES, storage } from '../../storage';
 import { failureMessage, runExtractionForReceipt, storeReceipt } from '../../receiptService';
@@ -100,8 +101,10 @@ receipts.post(
       clientIp(req),
     );
 
+    const sameFile = await findSameFileUploads(req.ctx.orgId!, processed.sha256, processed.id, uploaderId);
     res.status(201).json({
       id: processed.id,
+      duplicate: sameFile.mine.length > 0 || sameFile.othersCount > 0 ? sameFile : undefined,
       status: processed.extractionStatus,
       mimeType: processed.mimeType,
       sizeBytes: processed.sizeBytes,
@@ -121,6 +124,15 @@ receipts.get(
   requireOrg,
   wrap(async (req, res) => {
     const r = await loadVisibleReceipt(req, req.params.id);
+    if (r.fileDeletedAt) throw new HttpError(410, 'This receipt file was removed under the company retention policy.');
+    // Looking at a receipt is recorded (at most once per person per receipt every 10 minutes, so previews do not flood the log).
+    const recent = await prisma.auditLog.findFirst({
+      where: { organizationId: req.ctx.orgId!, actorId: req.ctx.memberId, action: 'receipt.viewed', entityId: r.id, createdAt: { gt: new Date(Date.now() - 10 * 60 * 1000) } },
+      select: { id: true },
+    });
+    if (!recent) {
+      await audit(prisma, { orgId: req.ctx.orgId!, actorId: req.ctx.memberId, action: 'receipt.viewed', entityType: 'Receipt', entityId: r.id, ip: clientIp(req) });
+    }
     let stream;
     try {
       stream = await storage.getStream(r.storageKey);
@@ -131,7 +143,7 @@ receipts.get(
     res.setHeader('Content-Length', String(r.sizeBytes));
     res.setHeader('Content-Disposition', `inline; filename="receipt-${r.id}"`);
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.setHeader('Cache-Control', 'private, no-store');
     stream.on('error', () => {
       if (!res.headersSent) res.status(404).json({ message: 'Receipt file not found' });
       else res.end();
@@ -150,6 +162,7 @@ receipts.post(
     if (r.uploaderId !== req.ctx.memberId) {
       throw new HttpError(403, 'Only the person who uploaded this receipt can re-run extraction');
     }
+    if (r.fileDeletedAt) throw new HttpError(410, 'This receipt file was removed under the company retention policy.');
     let buf: Buffer;
     try {
       buf = await storage.getBuffer(r.storageKey);
@@ -218,6 +231,7 @@ receipts.get(
       sha256: r.sha256,
       pageCount: r.pageCount,
       expenseId: r.expenseId,
+      fileRemoved: r.fileDeletedAt != null,
       model: r.extractionModel,
       fields: parsed?.fields ?? null,
       fieldConfidence: parsed?.fieldConfidence ?? null,

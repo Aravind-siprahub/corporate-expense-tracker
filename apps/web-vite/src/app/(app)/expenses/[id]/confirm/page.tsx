@@ -6,6 +6,7 @@ import type { ExpenseDetail } from '../../../../_lib/expense';
 import { ExpenseForm, LOW_CONFIDENCE_THRESHOLD, type ExpenseValues } from '../../../../_components/ExpenseForm';
 import { ReceiptPreview } from '../../../../_components/ReceiptPreview';
 import { ViolationList } from '../../../../_components/Violations';
+import { DuplicateNotice } from '../../../../_components/Duplicates';
 import { Loading, Notice, PageHeader, Panel, btnGhost, useMe } from '../../../../_components/Shell';
 
 const FLAG_TEXT: Record<string, string> = {
@@ -161,6 +162,8 @@ export default function ConfirmExpensePage() {
               </button>
             </div>
           </Panel>
+
+          <DuplicateNotice d={e.duplicates} />
 
           <Panel title="Company rules" icon={ShieldCheck} tone="teal">
             {e.policyCheck.violations.length === 0 ? (

@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Image, Text, View } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
-import { AlertTriangle, FileText, ShieldAlert, ShieldCheck } from 'lucide-react-native';
+import { AlertTriangle, Copy, FileText, ShieldAlert, ShieldCheck } from 'lucide-react-native';
 import { API_URL, getAuthToken } from './lib/api';
+import { inr } from './lib/format';
 import {
   SEVERITY_LABEL,
   STATUS_LABEL,
   STATUS_TONE,
+  type Duplicates,
   type ExpenseStatus,
   type PolicySeverity,
   type Violation,
@@ -165,6 +167,35 @@ export function ReceiptPreview({
             {mimeType} · {(sizeBytes / 1024).toFixed(1)} KB
           </Text>
         </View>
+      )}
+    </View>
+  );
+}
+
+const DUPLICATE_REASON: Record<string, string> = {
+  SAME_FILE: 'the same receipt file',
+  SAME_INVOICE: 'the same supplier invoice number',
+  SAME_DETAILS: 'the same merchant, amount and date',
+};
+
+/** A warning when this expense may already have been claimed. It informs; the company rules decide whether it blocks. */
+export function DuplicateNotice({ d }: { d?: Duplicates }) {
+  if (!d || (d.items.length === 0 && d.hiddenCount === 0)) return null;
+  return (
+    <View className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-3.5">
+      <View className="flex-row items-center gap-2">
+        <Copy size={16} color={colors.warn} />
+        <Text className="text-sm font-semibold text-amber-900">This may already have been claimed</Text>
+      </View>
+      {d.items.map((x) => (
+        <Text key={x.expenseId} className="mt-1.5 text-xs text-amber-900">
+          {x.sameSubmitter ? 'You already have' : 'There is already'} an expense with {DUPLICATE_REASON[x.reason]}: {x.merchant}, {inr(x.amountMinor)}, {x.expenseDate}
+        </Text>
+      ))}
+      {d.hiddenCount > 0 && (
+        <Text className="mt-1.5 text-xs text-amber-900">
+          {d.hiddenCount === 1 ? 'Someone else has' : `${d.hiddenCount} other expenses from colleagues have`} a matching claim. Their details are private.
+        </Text>
       )}
     </View>
   );

@@ -10,6 +10,7 @@ import {
 import { HttpError, parse, requireOrg, wrap } from '../../lib';
 import { audit, clientIp } from '../../audit';
 import { visibleMemberIds } from '../../rbac';
+import { findDuplicates, shapeForViewer } from '../../duplicates';
 import { assertNotBlocked, checkExpense, publicViolation, replaceViolations } from '../../policyService';
 import type { Evaluation } from '../../policyEngine';
 import { applyRouting, notifyRouted } from '../../approvalService';
@@ -263,8 +264,26 @@ expenses.get(
       });
       noEligibleApprover = others === 0;
     }
+    // Possible double claims: shown to the employee, the approver and finance. Colleagues' claims are only counted.
+    const linkedReceipt = await prisma.receipt.findFirst({ where: { organizationId: req.ctx.orgId, expenseId: e.id }, select: { sha256: true } });
+    const dupMatches = await findDuplicates({
+      orgId: req.ctx.orgId!,
+      expenseId: e.id,
+      submitterId: e.submitterId,
+      receiptSha256: linkedReceipt?.sha256,
+      supplierGstin: e.supplierGstin,
+      invoiceNumber: e.invoiceNumber,
+      merchant: e.merchant,
+      amountMinor: e.amountMinor,
+      expenseDate: dayString(e.expenseDate),
+    });
+    const dups = shapeForViewer(dupMatches, await visibleMemberIds(req.ctx));
     res.json({
       ...view(e),
+      duplicates: {
+        hiddenCount: dups.hiddenCount,
+        items: dups.items.map(({ reason, expenseId, merchant, amountMinor, expenseDate, status, sameSubmitter }) => ({ reason, expenseId, merchant, amountMinor, expenseDate, status, sameSubmitter })),
+      },
       canDecide: waiting && decide.ok,
       waitingFor: waiting ? (e.approverId ? (approverName.get(e.approverId) ?? 'An approver') : 'The finance team') : null,
       noEligibleApprover,

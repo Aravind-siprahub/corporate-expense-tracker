@@ -23,7 +23,7 @@ import type {
   ExtractionResponse,
   UploadReceiptResponse,
 } from '../lib/types';
-import { ReceiptPreview, ViolationList } from '../CorpWidgets';
+import { DuplicateNotice, ReceiptPreview, ViolationList } from '../CorpWidgets';
 import {
   CorporateExpenseForm,
   LOW_CONFIDENCE_THRESHOLD,
@@ -295,7 +295,9 @@ export function ScanReceiptScreen() {
                 </Text>
                 <Text className="mt-0.5 text-xs text-amber-800">
                   {extraction.message ??
-                    'Your receipt is attached and saved. Please enter the details below by hand.'}
+                    (extraction.flags?.includes('UNREADABLE')
+                      ? 'This photo is too blurry or dark to read. Your receipt is saved. Upload a clearer photo, or enter the details below by hand.'
+                      : 'Your receipt is attached and saved. Please enter the details below by hand.')}
                 </Text>
               </View>
             </View>
@@ -546,6 +548,8 @@ export function ConfirmExpenseScreen() {
           />
         </View>
       </Panel>
+
+      <DuplicateNotice d={e.duplicates} />
 
       <Panel title="Company rules" icon={ShieldCheck} tone="teal">
         {e.policyCheck.violations.length === 0 ? (

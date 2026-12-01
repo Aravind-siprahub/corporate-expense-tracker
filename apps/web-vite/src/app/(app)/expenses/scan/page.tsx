@@ -247,7 +247,9 @@ export default function ScanReceiptPage() {
                   <div className="font-semibold">Could not read this receipt, please fill it in</div>
                   <p className="mt-0.5 text-xs text-amber-800">
                     {extraction.message ??
-                      'Your receipt is attached and saved. Please enter the details below by hand.'}
+                      (extraction.flags?.includes('UNREADABLE')
+                        ? 'This photo is too blurry or dark to read. Your receipt is saved. Upload a clearer photo, or enter the details below by hand.'
+                        : 'Your receipt is attached and saved. Please enter the details below by hand.')}
                   </p>
                 </div>
               </div>

@@ -18,6 +18,7 @@ import { aiStats } from './routes/corp/aiStats';
 import { channels } from './routes/corp/channels';
 import { dev } from './routes/dev';
 import { startWorker } from './pipeline/worker';
+import { startRetentionJob } from './retention';
 import { receipts } from './routes/corp/receipts';
 
 // Exported so the automated tests can start the app on a random port.
@@ -109,4 +110,5 @@ if (require.main === module) {
   app.listen(PORT, () => console.log(`API listening on port ${PORT}`));
   // One process works through the queue of chat messages. (A single worker keeps each person's messages in order.)
   startWorker();
+  startRetentionJob();
 }

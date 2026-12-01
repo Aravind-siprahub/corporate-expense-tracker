@@ -1,8 +1,10 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream, promises as fs } from 'node:fs';
 import path from 'node:path';
-import type { Readable } from 'node:stream';
+import { Readable } from 'node:stream';
 import { HttpError } from './lib';
+import { decryptReceipt, encryptReceipt, readReceiptKey, type ReceiptKey } from './receiptCrypto';
+import { S3Storage, readS3Config } from './s3Storage';
 
 export type AllowedReceiptMime = 'image/jpeg' | 'image/png' | 'image/webp' | 'application/pdf';
 
@@ -150,7 +152,59 @@ export function makeStorageKey(organizationId: string, ext: string): string {
   return `${organizationId}/${id}.${ext}`;
 }
 
-export const storage: ReceiptStorage = new LocalDiskStorage();
+/**
+ * Wraps any storage so files are encrypted before they are saved and decrypted when read (see receiptCrypto.ts).
+ * Files saved before a key existed are still readable as they are.
+ */
+export class EncryptedStorage implements ReceiptStorage {
+  constructor(
+    private readonly inner: ReceiptStorage,
+    private readonly keys: ReceiptKey[], // current key first
+  ) {}
+  async put(key: string, data: Buffer) {
+    await this.inner.put(key, encryptReceipt(data, this.keys[0]));
+  }
+  async getBuffer(key: string) {
+    return decryptReceipt(await this.inner.getBuffer(key), this.keys);
+  }
+  async getStream(key: string) {
+    return Readable.from(await this.getBuffer(key));
+  }
+  delete(key: string) {
+    return this.inner.delete(key);
+  }
+}
+
+/**
+ * Chooses where receipts live. STORAGE_DRIVER=local (default, a private folder) or s3 (a private S3-compatible bucket).
+ * RECEIPT_ENCRYPTION_KEY turns on encryption of every file before it is stored. In production the key is required:
+ * the server refuses to start rather than store receipts in the clear.
+ */
+export function createStorage(env: NodeJS.ProcessEnv = process.env): ReceiptStorage {
+  const driver = (env.STORAGE_DRIVER ?? 'local').trim().toLowerCase();
+  let base: ReceiptStorage;
+  if (driver === 's3') {
+    const cfg = readS3Config(env);
+    if (!cfg) throw new Error('STORAGE_DRIVER=s3 needs the S3_* settings');
+    base = new S3Storage(cfg);
+  } else if (driver === 'local') {
+    base = new LocalDiskStorage();
+  } else {
+    throw new Error(`Unknown STORAGE_DRIVER "${driver}" (use local or s3)`);
+  }
+  const key = readReceiptKey(env);
+  if (!key) {
+    if (env.NODE_ENV === 'production') throw new Error('RECEIPT_ENCRYPTION_KEY is required in production');
+    return base;
+  }
+  const keys = [key];
+  // An older key can stay available so files sealed with it remain readable after a key change.
+  const prev = readReceiptKey({ RECEIPT_ENCRYPTION_KEY: env.RECEIPT_ENCRYPTION_KEY_PREVIOUS, RECEIPT_ENCRYPTION_KEY_ID: env.RECEIPT_ENCRYPTION_KEY_PREVIOUS_ID });
+  if (prev) keys.push(prev);
+  return new EncryptedStorage(base, keys);
+}
+
+export const storage: ReceiptStorage = createStorage();
 
 /** Smallest picture that could possibly hold readable receipt text. */
 export const RECEIPT_MIN_IMAGE_PX = 200;

@@ -93,6 +93,7 @@ export interface ExpenseDetail extends ExpenseRow {
   noEligibleApprover: boolean;
   approvals: ApprovalRecord[];
   policyCheck: { preview: boolean; blocked: boolean; violations: import('./policy').Violation[] };
+  duplicates?: Duplicates;
   timeline: { at: string; action: string; actor: string; before: unknown; after: unknown }[];
 }
 
@@ -133,4 +134,9 @@ export function toMinorOptional(text: string): number | null | undefined {
   const n = Number(t);
   if (!Number.isFinite(n) || n < 0) return undefined;
   return Math.round(n * 100);
+}
+
+export interface Duplicates {
+  hiddenCount: number;
+  items: { reason: 'SAME_FILE' | 'SAME_INVOICE' | 'SAME_DETAILS'; expenseId: string; merchant: string; amountMinor: number; expenseDate: string; status: string; sameSubmitter: boolean }[];
 }

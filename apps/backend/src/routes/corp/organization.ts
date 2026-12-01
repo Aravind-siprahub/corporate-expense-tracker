@@ -1,8 +1,9 @@
 import { Router } from 'express';
 import prisma from '@repo/db';
-import { UpdateOrganizationSchema } from '@repo/validators';
+import { UpdateOrganizationSchema, UpdateRetentionSchema } from '@repo/validators';
 import { HttpError, parse, requireOrg, requireRole, wrap } from '../../lib';
 import { audit, clientIp } from '../../audit';
+import { verifyAuditChain } from '../../auditService';
 
 export const organization = Router();
 
@@ -73,5 +74,51 @@ organization.patch(
       return after;
     });
     res.json(view(updated));
+  }),
+);
+
+// ── Retention: how long receipt files and chat contents are kept (finance admin). Empty = keep. ──
+const retentionView = (o: { receiptRetentionDays: number | null; chatRetentionDays: number | null }) => ({
+  receiptRetentionDays: o.receiptRetentionDays,
+  chatRetentionDays: o.chatRetentionDays,
+  minDays: 30,
+  maxDays: 3650,
+});
+
+organization.get(
+  '/corp/organization/retention',
+  requireOrg,
+  requireRole('FINANCE_ADMIN'),
+  wrap(async (req, res) => {
+    const org = await prisma.organization.findUniqueOrThrow({ where: { id: req.ctx.orgId }, select: { receiptRetentionDays: true, chatRetentionDays: true } });
+    res.json(retentionView(org));
+  }),
+);
+
+organization.patch(
+  '/corp/organization/retention',
+  requireOrg,
+  requireRole('FINANCE_ADMIN'),
+  wrap(async (req, res) => {
+    const body = parse<{ receiptRetentionDays?: number | null; chatRetentionDays?: number | null }>(UpdateRetentionSchema, req.body);
+    const orgId = req.ctx.orgId!;
+    const updated = await prisma.$transaction(async (tx) => {
+      const before = await tx.organization.findUniqueOrThrow({ where: { id: orgId }, select: { receiptRetentionDays: true, chatRetentionDays: true } });
+      const after = await tx.organization.update({ where: { id: orgId }, data: body, select: { receiptRetentionDays: true, chatRetentionDays: true } });
+      await audit(tx, { orgId, actorId: req.ctx.memberId, action: 'organization.retention_changed', entityType: 'Organization', entityId: orgId, before, after, ip: clientIp(req) });
+      return after;
+    });
+    res.json(retentionView(updated));
+  }),
+);
+
+// ── Audit log check: has the history been altered? (finance admin) ──
+organization.get(
+  '/corp/audit/verify',
+  requireOrg,
+  requireRole('FINANCE_ADMIN'),
+  wrap(async (req, res) => {
+    const r = await verifyAuditChain(req.ctx.orgId!);
+    res.json({ ok: r.ok, entriesChecked: r.checked, entriesBeforeChainStarted: r.unchained, problems: r.problems });
   }),
 );

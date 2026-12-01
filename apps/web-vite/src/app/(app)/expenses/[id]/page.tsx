@@ -13,6 +13,7 @@ import {
   type ExpenseDetail,
 } from '../../../_lib/expense';
 import { ViolationList } from '../../../_components/Violations';
+import { DuplicateNotice } from '../../../_components/Duplicates';
 import { ReceiptPreview } from '../../../_components/ReceiptPreview';
 import { Loading, Notice, PageHeader, Panel, btn, btnGhost, input, useMe } from '../../../_components/Shell';
 
@@ -249,6 +250,10 @@ export default function ExpenseDetailPage() {
               ))}
             </ul>
           </Panel>
+        )}
+
+        {e.duplicates && (e.duplicates.items.length > 0 || e.duplicates.hiddenCount > 0) && (
+          <div className="lg:col-span-5"><DuplicateNotice d={e.duplicates} /></div>
         )}
 
         <Panel title="Company rules" icon={ShieldCheck} tone="teal" className="lg:col-span-5">

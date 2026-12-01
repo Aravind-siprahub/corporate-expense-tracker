@@ -101,6 +101,14 @@ export const UpdateOrganizationSchema = z
   })
   .strict();
 
+/** How long receipt files and chat message contents are kept. null = keep (the company decides; nothing is assumed). */
+export const UpdateRetentionSchema = z
+  .object({
+    receiptRetentionDays: z.number().int().min(30).max(3650).nullable().optional(),
+    chatRetentionDays: z.number().int().min(30).max(3650).nullable().optional(),
+  })
+  .strict();
+
 export const InviteSchema = z
   .object({
     email: z.string().trim().toLowerCase().email(),

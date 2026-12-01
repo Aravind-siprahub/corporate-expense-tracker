@@ -145,6 +145,9 @@ model Organization {
   // When on, expenses that need no review and are under every approval threshold are approved automatically.
   // Off by default: every expense then waits for a person.
   autoApproveEnabled Boolean       @default(false)
+  // How long receipt files and chat message contents are kept. Empty = keep (nothing is assumed; the company chooses).
+  receiptRetentionDays Int?
+  chatRetentionDays    Int?
   createdAt       DateTime        @default(now())
   members         OrgMember[]
   invites         EmployeeInvite[]
@@ -216,8 +219,14 @@ model AuditLog {
   after          Json?
   ip             String?
   createdAt      DateTime @default(now())
+  // Tamper evidence: hash of this entry plus the previous entry of the same organisation (see auditChain.ts).
+  // seq gives the chain a strict order. Entries written before the chain existed have no hash.
+  seq            Int      @unique @default(autoincrement())
+  prevHash       String?
+  hash           String?
 
   @@index([organizationId, createdAt])
+  @@index([organizationId, seq])
   @@index([entityType, entityId])
 }
 
@@ -369,6 +378,8 @@ model Receipt {
   extractedJson    Json?
   extractionModel  String?
   createdAt        DateTime         @default(now())
+  // Set when the stored file was removed by the retention policy. The record itself stays.
+  fileDeletedAt    DateTime?
   organization     Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   expense          Expense?         @relation(fields: [expenseId], references: [id], onDelete: SetNull)
   uploader         OrgMember        @relation("ReceiptUploader", fields: [uploaderId], references: [id], onDelete: NoAction)

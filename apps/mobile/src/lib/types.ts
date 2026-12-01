@@ -162,7 +162,21 @@ export interface Violation {
   severity: PolicySeverity;
 }
 
+export interface Duplicates {
+  hiddenCount: number;
+  items: {
+    reason: 'SAME_FILE' | 'SAME_INVOICE' | 'SAME_DETAILS';
+    expenseId: string;
+    merchant: string;
+    amountMinor: number;
+    expenseDate: string;
+    status: string;
+    sameSubmitter: boolean;
+  }[];
+}
+
 export interface ExpenseDetail extends ExpenseRow {
+  duplicates?: Duplicates;
   canDecide: boolean;
   waitingFor: string | null;
   noEligibleApprover: boolean;

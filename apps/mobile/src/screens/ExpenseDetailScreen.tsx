@@ -24,7 +24,7 @@ import {
   PAYMENT_LABEL,
   type ExpenseDetail,
 } from '../lib/types';
-import { ReceiptPreview, StatusBadge, ViolationList } from '../CorpWidgets';
+import { DuplicateNotice, ReceiptPreview, StatusBadge, ViolationList } from '../CorpWidgets';
 import {
   Btn,
   Field,
@@ -401,6 +401,8 @@ export function ExpenseDetailScreen() {
           </View>
         </Panel>
       )}
+
+      <DuplicateNotice d={e.duplicates} />
 
       <Panel title="Company rules" icon={ShieldCheck} tone="teal">
         {e.policyCheck.violations.length === 0 ? (
