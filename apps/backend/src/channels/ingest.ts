@@ -10,6 +10,7 @@ import type { Prisma } from '@repo/db';
 import { getAdapter, simulatorEnabled, type MessageChannel, type NormalizedMessage } from './types';
 import { mask, tryLinkFromMessage } from './linking';
 import './console';
+import './slack';
 
 export const UNKNOWN_SENDER_REPLY =
   "Sorry, this number isn't linked to an expense account yet. Open the Expense Tracker app, go to Settings, and follow the steps to link it.";

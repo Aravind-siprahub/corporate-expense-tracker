@@ -16,6 +16,7 @@ import { policies } from './routes/corp/policies';
 import { approvals } from './routes/corp/approvals';
 import { aiStats } from './routes/corp/aiStats';
 import { channels } from './routes/corp/channels';
+import { slackWebhook } from './routes/slackWebhook';
 import { dev } from './routes/dev';
 import { startWorker } from './pipeline/worker';
 import { startRetentionJob } from './retention';
@@ -76,6 +77,7 @@ app.use(
     exposedHeaders: ['x-refresh-token'],
   }),
 );
+app.use(slackWebhook); // reads its own raw body, so it comes before the JSON parser
 app.use(express.json({ limit: '100kb' }));
 
 app.get('/', (_req, res) => {
