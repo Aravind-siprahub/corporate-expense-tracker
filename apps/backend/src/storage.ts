@@ -180,7 +180,8 @@ export class EncryptedStorage implements ReceiptStorage {
  * RECEIPT_ENCRYPTION_KEY turns on encryption of every file before it is stored. In production the key is required:
  * the server refuses to start rather than store receipts in the clear.
  */
-export function createStorage(env: NodeJS.ProcessEnv = process.env): ReceiptStorage {
+/** The storage underneath encryption (disk or S3), used on its own by the encryption migration. */
+export function createBaseStorage(env: NodeJS.ProcessEnv = process.env): ReceiptStorage {
   const driver = (env.STORAGE_DRIVER ?? 'local').trim().toLowerCase();
   let base: ReceiptStorage;
   if (driver === 's3') {
@@ -192,6 +193,11 @@ export function createStorage(env: NodeJS.ProcessEnv = process.env): ReceiptStor
   } else {
     throw new Error(`Unknown STORAGE_DRIVER "${driver}" (use local or s3)`);
   }
+  return base;
+}
+
+export function createStorage(env: NodeJS.ProcessEnv = process.env): ReceiptStorage {
+  const base = createBaseStorage(env);
   const key = readReceiptKey(env);
   if (!key) {
     if (env.NODE_ENV === 'production') throw new Error('RECEIPT_ENCRYPTION_KEY is required in production');
