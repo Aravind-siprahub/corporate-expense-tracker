@@ -1,22 +1,46 @@
-# Family Expense Tracker
+# Corporate Expense Tracker
 
-A simple app that helps a family record daily expenses and manage a monthly budget in one place. Family members add their own spending, and everyone sees where the family money goes. One account works on the **web**, **Android** and **iPhone**, and everything stays in sync.
+An expense system for companies. Employees submit expenses from the **web**, **Android/iPhone** or by **chat** (Slack today, WhatsApp and email planned). Receipts are read by AI, checked against company policies, and routed to the right manager for approval. Finance keeps a chart of accounts and a tamper-evident audit trail.
 
-All amounts are in Indian Rupees (₹). This is a small family app: it does not connect to bank accounts.
+All amounts are in Indian Rupees (₹), stored as integers in paise. It does not connect to bank accounts.
+
+> **Status: proof of concept** on the `corp-poc` branch. It was split from an earlier family expense app (Phase 1) and keeps its own database. The product requirements are in [Corporate_Expense_Tracker_PRD.md](Corporate_Expense_Tracker_PRD.md).
 
 ## What it does
 
-- **Accounts:** register, log in, edit your profile, change your password, and reset a forgotten password by email.
-- **Family groups:** create a family (you become the admin), invite members by email, and remove members. Each invite carries an 8-character verification code (the invited person enters it to join) plus a one-click join link. The code works only with the invited email address, only once, expires in 7 days, and locks after 5 wrong tries. A removed member's past expenses stay in the family records.
-- **Expenses:** amount, category, date, payment method (Cash, UPI, Card, Bank Transfer) and an optional note. Add, edit and delete, and filter history by date range, category and member.
-- **Categories:** 14 ready-made categories plus custom ones shared by the whole family. Only the admin can delete a custom category, and never one that already has expenses.
-- **Income:** record salary and other income per month, for any family member.
-- **Monthly budget:** set a total and a budget per category. Progress bars show used and remaining, and a category turns red with an alert when it goes over budget.
-- **Dashboard:** monthly income, expenses and balance, spending by category and by member, and recent transactions. Tap a category, member or transaction to open the matching list.
-- **Reports:** monthly summary, category chart, income vs. expenses, and a comparison with the previous month.
-- **Roles:** the admin can edit or delete any entry and manage budgets and members. Members can add entries and edit or delete their own.
-- **Installable web app (PWA):** the web app can be installed on a phone or computer and opens in its own window, with a friendly offline screen when there is no connection (see [Installing the web app](#installing-the-web-app-pwa)).
-- **Live refresh:** screens refresh every 30 seconds and whenever you return to the app, so an expense added on a phone shows up on the web.
+- **Organisations and roles:** a company is an organisation. Roles are Employee, Manager and Finance Admin. Employees report to a manager (the approval hierarchy). Employees are invited by email with a one-time code. Every data row is scoped to one organisation, enforced in the database (row-level security) and tested.
+- **Expenses:** submit manually or from a receipt, edit while a draft, submit, and withdraw. Totals and dates are validated.
+- **Chart of accounts:** Finance maintains accounts (code, name, description) and can import them from CSV. A sample is in `docs/sample-chart-of-accounts.csv`.
+- **Policies:** configurable rules (for example limits and receipt requirements). A preview shows what a rule would do before it is switched on.
+- **Approvals:** expenses go to the submitter's manager, who approves or rejects with a reason. Decisions are recorded in the audit log.
+- **AI receipt reading:** a receipt photo or PDF is read for merchant, date, total, GSTIN and tax, and an account is suggested. Totals that do not add up are flagged. The employee confirms or corrects before submitting, and corrections feed an accuracy report. No data is invented: unreadable fields stay empty.
+- **Receipt storage:** files are encrypted (AES-256-GCM) at rest, with key rotation and a migration for files stored before the key existed. Duplicate receipts are detected. Retention is configurable per organisation.
+- **Audit log:** insert-only and hash-chained, with a verify endpoint to detect tampering.
+- **Chat channels:** one common pipeline for every channel (see [Channels](#channels)).
+- **Mobile app:** Expo app for Android and iOS, including receipt capture and linking a chat account.
+- **Installable web app (PWA)** with an offline screen.
+
+## Channels
+
+Every channel is reduced to the same message shape and handled by one pipeline: identify the sender, read the message or receipt, apply policies, ask for confirmation, then submit. A channel adapter only verifies and normalises what the provider sends, downloads attachments and sends replies.
+
+| Channel | Status |
+| --- | --- |
+| Development simulator (`POST /dev/simulate`) | Built. Off unless `ENABLE_DEV_SIMULATOR=true`, and never in production. |
+| Slack | **Built (Phase 12).** Signed webhook at `POST /webhooks/slack`, direct messages only, retry-safe, receipt files, replies in the same DM. Needs `SLACK_BOT_TOKEN` and `SLACK_SIGNING_SECRET`; without them the webhook answers 503. |
+| Email (inbound) | Planned (Phase 12). Outbound email (invites, resets) already works through Microsoft Graph. |
+| WhatsApp | **Pending.** Waiting on Meta business account setup. Configuration variables and the setup guide are in place: [docs/whatsapp-setup.md](docs/whatsapp-setup.md). |
+
+Linking an account: the employee generates a one-time code in the app, then sends it from the account to link. Codes expire in 15 minutes, work once, and only a hash is stored. Unknown senders get one generic reply and nothing of theirs is kept.
+
+Requirements and open decisions per channel: [docs/channel-integration-requirements.md](docs/channel-integration-requirements.md).
+
+### Slack setup
+
+1. Create a Slack app in your workspace (needs a workspace admin to approve).
+2. Bot scopes: `im:history`, `files:read`, `chat:write`. Subscribe to the `message.im` event.
+3. Set the Events request URL to `<your public address>/webhooks/slack`. Slack sends a one-time challenge, which the API answers once the signing secret is set.
+4. Put the Bot User OAuth Token in `SLACK_BOT_TOKEN` and the Signing Secret in `SLACK_SIGNING_SECRET`, then restart the API.
 
 ## Tech stack
 
@@ -25,8 +49,10 @@ All amounts are in Indian Rupees (₹). This is a small family app: it does not 
 | Web app | Vite 7, React 19, React Router 7, Tailwind CSS, TanStack Query |
 | Mobile app (Android and iOS) | React Native with Expo, NativeWind, React Navigation |
 | API | Node.js, Express, Zod validation |
-| Database | PostgreSQL (for example a free [Neon](https://neon.tech) project) with Prisma |
-| Email | Microsoft Entra (Microsoft Graph) from a no-reply mailbox, with HTML templates |
+| Database | PostgreSQL with Prisma and row-level security |
+| AI | Groq (default) or Anthropic for receipt reading; a fake provider for tests |
+| Storage | Local disk or S3-compatible bucket, encrypted |
+| Email | Microsoft Entra (Microsoft Graph) from a no-reply mailbox |
 | Monorepo | Yarn 4 workspaces and Turborepo, TypeScript throughout |
 
 ## Project structure
@@ -34,15 +60,14 @@ All amounts are in Indian Rupees (₹). This is a small family app: it does not 
 ```
 .
 ├── apps/
-│   ├── backend/     Express API (routes, auth, email templates)
+│   ├── backend/     Express API: routes, channels, pipeline, policies, approvals, audit
 │   ├── web-vite/    Web app (Vite + React), also wrapped by Capacitor for Android
 │   └── mobile/      Expo mobile app
 ├── packages/
-│   ├── db/          Prisma schema and client
-│   ├── validators/  Shared Zod schemas (used by the API)
-│   ├── api-client/  Starter API client (not used by the app screens yet)
-│   ├── types/       Shared TypeScript types (starter placeholder)
-│   └── ...          Shared ESLint, Tailwind and TypeScript configs
+│   ├── db/          Prisma schema, migrations and client
+│   ├── validators/  Shared Zod schemas
+│   └── ...          Shared types, ESLint, Tailwind and TypeScript configs
+├── docs/            PRDs, channel requirements, WhatsApp setup, QA test cases
 └── .env.example     Template for the environment file
 ```
 
@@ -52,10 +77,10 @@ All amounts are in Indian Rupees (₹). This is a small family app: it does not 
 
 - **Node.js 22 or newer**
 - **Corepack** (ships with Node). Run `corepack enable` once. This project uses Yarn 4.
-- A **PostgreSQL** database. The easiest option is a free [Neon](https://neon.tech) project.
-- For the mobile app: the **Expo Go** app on your phone, or an Android emulator / iOS simulator.
+- A **PostgreSQL** database dedicated to this project (the API refuses to start against a database that looks like the family app's; see `FORBIDDEN_DB_HOSTS` and `CORPORATE_DB_MARKER` in `.env.example`).
+- For the mobile app: the **Expo Go** app on your phone, or an emulator.
 
-> **Windows tip:** if you also have the old Yarn 1 installed globally, put `corepack` in front of every command (for example `corepack yarn install`) so the right Yarn version is used.
+> **Windows tip:** if you also have the old Yarn 1 installed globally, put `corepack` in front of every command (for example `corepack yarn install`).
 
 ### 1. Install dependencies
 
@@ -67,19 +92,17 @@ This also generates the Prisma client.
 
 ### 2. Configure the environment
 
-Copy `.env.example` to `.env` in the repository root and fill it in:
-
 ```bash
 cp .env.example .env
 ```
 
-At minimum you need `DATABASE_URL`, `DATABASE_URL_UNPOOLED` and a long random `JWT_SECRET`. To create a secret:
+At minimum you need `DATABASE_URL`, `DATABASE_URL_UNPOOLED` and a long random `JWT_SECRET`:
 
 ```bash
 node -e "console.log(require('crypto').randomBytes(48).toString('base64'))"
 ```
 
-`.env` is ignored by git. Never commit real secrets.
+`.env` is ignored by git. Never commit real secrets, and never put placeholder values in the channel variables: leave them empty until you have real ones.
 
 ### 3. Create the database tables
 
@@ -87,16 +110,7 @@ node -e "console.log(require('crypto').randomBytes(48).toString('base64'))"
 corepack yarn workspace @repo/db db:migrate:prod
 ```
 
-This applies the migrations in `packages/db/migrations` to an empty database. If your database was created earlier with `db:push`, mark the baseline as already applied first, then apply the rest:
-
-```bash
-corepack yarn workspace @repo/db prisma migrate resolve --applied 20261101000000_baseline
-corepack yarn workspace @repo/db db:migrate:prod
-```
-
 ### 4. Run the apps
-
-Open a terminal for each:
 
 ```bash
 # API  ->  http://localhost:3001
@@ -109,115 +123,67 @@ corepack yarn workspace @repo/web-vite dev
 corepack yarn workspace @repo/mobile start
 ```
 
-`corepack yarn dev` starts the API and web app together through Turborepo.
-
-Open http://localhost:5173, create an account, then create your family group.
+`corepack yarn dev` starts the API and web app together. There is no self-service sign-up for companies: an organisation is created directly in the database, with its first user as Finance Admin. After that, employees are invited from the app.
 
 ### Running the mobile app on a real phone
 
-Your phone cannot reach `localhost` on your computer. Put your computer's local network address in `apps/mobile/.env.local`:
+Put your computer's local network address in `apps/mobile/.env.local`:
 
 ```
 EXPO_PUBLIC_API_URL=http://192.168.1.5:3001
 ```
 
-Your phone and computer must be on the same Wi-Fi. The Android emulator uses `10.0.2.2` and the iOS simulator uses `localhost` automatically.
-
-## Installing the web app (PWA)
-
-The web app is a Progressive Web App. Where the browser allows it, an **Install** banner appears at the top, and **Settings → Install app** has an Install button.
-
-- **Android / Chrome / Edge:** tap Install, or use the browser menu → *Install app*.
-- **iPhone / iPad:** open the site in Safari, tap **Share**, then **Add to Home Screen**.
-
-What it includes: a web app manifest (name, colors, icons, shortcuts such as "Add Expense"), a small service worker (`apps/web-vite/public/sw.js`) and a self-contained offline screen (`apps/web-vite/public/offline.html`). The icons are PNG files in `apps/web-vite/public/`.
-
-How the service worker is deliberately limited:
-
-- It keeps only the app's static files (scripts, styles, icons) so the app starts fast.
-- It **never** caches API calls, pages, or anything carrying a login token, so family data is never stored by it. Pages are always loaded fresh; if there is no connection, the offline screen is shown.
-- A new version waits until you tap **Refresh** in the app. To release a new service worker, change `VERSION` in `sw.js`.
-
-Things to know:
-
-- Installing needs **HTTPS** (it also works on `localhost`). Host the web app over HTTPS before sharing it.
-- The service worker runs only in **production builds** (`corepack yarn workspace @repo/web-vite build`, then `start`). In `dev` it is switched off and any old one is removed, so stale files never get in the way.
-- Test it: `corepack yarn workspace @repo/web-vite test` checks that the service worker leaves API calls and pages alone.
-
-## Deploying (free)
-
-Vercel for the web app, Render for the API and Neon for the database. The step-by-step checklist is in [DEPLOY.md](DEPLOY.md); the API's settings are in [render.yaml](render.yaml).
+The phone and computer must be on the same Wi-Fi.
 
 ## Environment variables
 
-Set these in the root `.env`. See `.env.example` for a ready-to-copy template.
+See `.env.example` for the full, commented template. The main groups:
 
-| Variable | Required | Purpose |
-| --- | --- | --- |
-| `DATABASE_URL` | Yes | PostgreSQL connection string used by the API (the pooled one on Neon) |
-| `DATABASE_URL_UNPOOLED` | Yes | Direct connection string used by Prisma to create and change tables |
-| `JWT_SECRET` | Yes | Secret that signs login tokens. The API refuses to start without it. |
-| `PORT` | No | API port (default `3001`) |
-| `CORS_ORIGINS` | No | Extra web addresses allowed to call the API, comma separated |
-| `PAYMENT_ENCRYPTION_KEY` | For bank accounts | 32 random bytes, base64. Encrypts saved bank account numbers. Back it up: if it is lost, stored account numbers cannot be read again. |
-| `WEB_URL` | For email | Public address of the web app, used in email links |
-| `ENTRA_TENANT_ID`, `ENTRA_CLIENT_ID`, `ENTRA_CLIENT_SECRET` | For email | The Microsoft Entra app registration used to send mail (see below) |
-| `MAIL_SENDER` | For email | The no-reply mailbox the mail is sent from, e.g. `noreply@yourcompany.com` |
-| `MAIL_FROM_NAME` | No | Display name shown to the reader (default `Expense Tracker`) |
-| `TRUST_PROXY` | No | Set to `1` when the API runs behind a tunnel or reverse proxy |
-
-The web app finds the API automatically (same host, port 3001). To point it somewhere else, create `apps/web-vite/.env.local` with `VITE_API_URL=https://your-api.example.com`.
-
-## Email setup
-
-The app sends a welcome email, family invite emails and password reset codes from a no-reply mailbox, through Microsoft Graph, signed in as a Microsoft Entra app registration. The credentials live only in the server's environment (`.env` locally, the host's Environment settings in production); they are never sent to the web or mobile app.
-
-Set it up once in the Microsoft Entra admin center (https://entra.microsoft.com):
-
-1. **App registrations > New registration.** Copy the Directory (tenant) ID and the Application (client) ID.
-2. **Certificates & secrets > New client secret.** Copy the secret value (it is shown only once).
-3. **API permissions > Add > Microsoft Graph > Application permissions > Mail.Send**, then **Grant admin consent**.
-4. Use a mailbox in the same tenant for the no-reply address.
-5. Recommended: restrict the app to that one mailbox (Exchange Online `New-ApplicationAccessPolicy`) so it cannot send as anyone else.
-6. Put `ENTRA_TENANT_ID`, `ENTRA_CLIENT_ID`, `ENTRA_CLIENT_SECRET` and `MAIL_SENDER` in `.env`, set `WEB_URL`, and restart the API. The log then says `[mail] provider: entra (sending as ...)`.
-
-If any of the four values is empty, emails are printed in the API log instead (local development), and the invite page tells the admin to give the verification code to the invited person by hand.
-
-Emails contain links built from `WEB_URL`. Set it to an address the recipient can actually open, not `localhost`, when inviting people on other devices.
+| Variables | Purpose |
+| --- | --- |
+| `DATABASE_URL`, `DATABASE_URL_UNPOOLED`, `DB_POOL_SIZE` | Database (pooled for the API, direct for migrations) |
+| `JWT_SECRET` | Signs login tokens. The API refuses to start without it. |
+| `CORS_ORIGINS`, `WEB_URL`, `PORT`, `TRUST_PROXY` | Web origins, link base for emails, port, proxy setting |
+| `ENTRA_TENANT_ID`, `ENTRA_CLIENT_ID`, `ENTRA_CLIENT_SECRET`, `MAIL_SENDER`, `MAIL_FROM_NAME` | Outbound email through Microsoft Graph. If empty, emails are printed in the API log. |
+| `AI_PROVIDER`, `GROQ_API_KEY`, `GROQ_MODEL`, `ANTHROPIC_API_KEY`, `AI_MODEL` | Receipt reading |
+| `STORAGE_DRIVER`, `S3_*` | Where receipt files are stored |
+| `RECEIPT_ENCRYPTION_KEY`, `RECEIPT_ENCRYPTION_KEY_ID`, `..._PREVIOUS`, `..._PREVIOUS_ID` | Receipt encryption and key rotation. Back the key up: without it stored receipts cannot be read. |
+| `RETENTION_JOB_ENABLED` | Runs the retention job that deletes expired receipts |
+| `ENABLE_DEV_SIMULATOR` | Development chat simulator (never in production) |
+| `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET` | Slack channel |
+| `WHATSAPP_*` | WhatsApp channel (pending; see the setup guide) |
 
 ## API overview
 
-All routes except register, login and the password reset endpoints need a `Authorization: Bearer <token>` header. Amounts are integers in **paise** (₹1 = 100 paise) so totals never drift.
+All routes except register, login and password reset need an `Authorization: Bearer <token>` header. Business routes are under `/corp`.
 
 | Area | Routes |
 | --- | --- |
-| Account | `POST /auth/register`, `POST /auth/login`, `POST /auth/forgot`, `POST /auth/reset`, `GET/PATCH /me` |
-| Family | `POST/GET/PATCH /family`, `POST/GET /family/invites`, `DELETE /family/invites/:id`, `POST /invites/accept` (send `{ "code": "ABCD-2345" }` or the link's `{ "token": "..." }`), `DELETE /family/members/:userId` |
-| Categories | `GET/POST /categories`, `DELETE /categories/:id` |
-| Expenses | `GET/POST /expenses`, `GET/PATCH/DELETE /expenses/:id` (filters: `month`, `from`, `to`, `categoryId`, `userId`) |
-| Income | `GET/POST /income`, `PATCH/DELETE /income/:id` |
-| Budgets | `GET /budgets?month=YYYY-MM`, `PUT /budgets` |
-| Dashboard and reports | `GET /summary?month=YYYY-MM` |
-| Payment methods | `GET/POST /payment-methods`, `PATCH/DELETE /payment-methods/:id`, `POST /payment-methods/:id/default`, `POST /payment-methods/:id/reveal` |
-
-Every family route checks that the caller belongs to that family, so one family can never see another family's data.
-
-### Saved cards and bank accounts
-
-Each person can save cards and bank accounts and pick them when adding a Card or Bank Transfer expense (Cash and UPI are unchanged). They are private to the person who saved them: not even the family admin can see them.
-
-- **Cards** store only a nickname, Credit or Debit, and the last 4 digits. A full card number, CVV, expiry or PIN is rejected.
-- **Bank accounts** store only the account number, encrypted with AES-256-GCM. The app shows the last 4 digits; the full number is shown only to its owner after they type their password again.
-- Each person has at most one default card and one default bank account. The database enforces this.
-- Deleting a saved method hides it, wipes any stored account number, and keeps old expenses intact: they still show which card or account was used, marked "removed".
-- An expense can only use a saved method that belongs to the person who made it (checked by the API and by a database foreign key).
+| Organisation | `GET/PATCH /corp/organization`, `GET/PUT /corp/organization/retention`, `GET /corp/audit/verify` |
+| People | `GET /corp/employees`, `POST /corp/employees/invite`, `GET/DELETE /corp/invites`, `POST /corp/invites/accept`, `PATCH/DELETE /corp/employees/:id` |
+| Expenses | `GET/POST /corp/expenses`, `POST /corp/expenses/from-receipt`, `GET/PATCH/DELETE /corp/expenses/:id`, `POST /corp/expenses/:id/submit`, `POST /corp/expenses/:id/withdraw` |
+| Accounts | `GET/POST /corp/accounts`, `PATCH/DELETE /corp/accounts/:id`, `POST /corp/accounts/import` |
+| Policies | `GET/POST /corp/policies`, `PATCH/DELETE /corp/policies/:id`, `POST /corp/policies/preview` |
+| Approvals | `GET /corp/approvals`, `POST /corp/approvals/:expenseId/decision` |
+| Receipts | `POST /corp/receipts`, `GET /corp/receipts/:id/file`, `POST /corp/receipts/:id/extract`, `GET /corp/receipts/:id/extraction`, `GET /corp/ai/accuracy` |
+| Channels | `GET /corp/channels`, `POST /corp/channels/link-code`, `DELETE /corp/channels/:id`, `POST /webhooks/slack`, `POST /dev/simulate` (simulator only) |
 
 ## Security notes
 
-- Passwords are hashed with bcrypt. Reset codes are stored only as hashes, work once, expire in 30 minutes and lock after 5 wrong tries.
-- Login and reset routes are rate limited. Wrong-password and unknown-email logins return the same message.
-- Sessions last 30 days and renew while you use the app.
-- The web app keeps its login token in the browser's local storage; the mobile app uses the phone's secure storage.
+- Passwords are hashed with bcrypt; reset codes are hashed, single-use, expire and lock after repeated wrong tries. Login routes are rate limited.
+- Data is separated per organisation by database row-level security, with tests.
+- Receipts are encrypted at rest. Receipt images leave the company's systems when a hosted AI model reads them; confirm the vendor's data terms before production.
+- The audit log cannot be edited and is hash-chained; `GET /corp/audit/verify` checks it.
+- Webhooks verify the provider's signature on the exact request body and refuse old timestamps. Retries cannot create duplicate expenses.
+- The mobile app keeps its login token in secure storage; the web app in local storage.
+
+## Installing the web app (PWA)
+
+Where the browser allows it, an **Install** banner appears, and **Settings → Install app** has a button. On iPhone use Safari → Share → Add to Home Screen. The service worker (`apps/web-vite/public/sw.js`) caches only static files and never API calls or pages. It runs only in production builds and needs HTTPS (or `localhost`).
+
+## Deploying
+
+Vercel or similar for the web app, Render for the API, and a PostgreSQL database. See [DEPLOY.md](DEPLOY.md) and [render.yaml](render.yaml). Webhook channels need the API to have a public HTTPS address.
 
 ## Useful commands
 
@@ -225,25 +191,29 @@ Each person can save cards and bank accounts and pick them when adding a Card or
 | --- | --- |
 | `corepack yarn build` | Build the API and web app |
 | `corepack yarn format` | Format the code with Prettier |
-| `corepack yarn workspace @repo/web-vite test` | Run the service worker tests |
-| `corepack yarn workspace @repo/backend test` | Run the API tests (they create and then delete their own users in the database from `.env`) |
+| `corepack yarn workspace @repo/backend test` | Run the API tests (they create and delete their own users and organisations in the database from `.env`) |
+| `corepack yarn workspace @repo/web-vite test` | Run the web service worker tests |
 | `corepack yarn workspace @repo/db db:migrate:prod` | Apply the database migrations |
 | `corepack yarn workspace @repo/db db:studio` | Browse the database in Prisma Studio |
-| `corepack yarn workspace @repo/db seed:sample you@example.com` | Fill that user's family with sample categories, three months of expenses, income and budgets (for demos) |
 | `corepack yarn clean` | Remove build output and `node_modules` |
 
 ## Troubleshooting
 
 - **"JWT_SECRET is not set":** add a long random value to `.env` and restart the API.
-- **Prisma "operation not permitted" while generating:** the API is running and holds the Prisma engine file. Stop it, run the command again, then restart it.
-- **Port 5173 or 3001 already in use:** stop the other process, or run the app on another port.
-- **Metro runs out of memory:** run `NODE_OPTIONS=--max-old-space-size=4096` before starting Expo.
-- **The phone cannot reach the API:** set `EXPO_PUBLIC_API_URL` to your computer's network address and allow the API through your firewall.
-- **Invite email never arrives:** check the Spam folder, and look at the API log. Every send logs whether the mail server accepted or rejected it.
+- **Prisma "operation not permitted" while generating:** the API is running and holds the Prisma engine file. Stop it, run the command again, then restart.
+- **Port 5173 or 3001 already in use:** stop the other process, or use another port.
+- **The phone cannot reach the API:** set `EXPO_PUBLIC_API_URL` to your computer's network address and allow the API through the firewall.
+- **Slack says the request URL failed:** the API must be reachable over public HTTPS and `SLACK_SIGNING_SECRET` must be set (without it the webhook answers 503).
+- **Invite email never arrives:** check Spam and the API log; every send logs whether the mail server accepted it.
 
-## Not built yet
+## Roadmap
 
-- Hosting and release (web deployment, Play Store and App Store builds)
-- Automated tests for the rest of the API and for the web and mobile screens (today the repository has API tests for saved payment methods)
-- Offline use, data export, receipt scanning and bill reminders (out of scope for version 1)
-
+| Phase | Item | Status |
+| --- | --- | --- |
+| 1 to 10 | Isolation, organisations and roles, expenses, chart of accounts, policies, approvals, AI extraction, confirmation | Done |
+| 11 | WhatsApp | **Pending**, waiting on Meta account setup and credentials |
+| 12 | Slack | Done |
+| 12 | Email inbound | Planned |
+| 13 | Common processing pipeline | Done |
+| 14 | Encrypted receipts, retention, audit chain, duplicate checks | Done |
+| Later | Hosting and release (store builds), data export, reports | Not started |
