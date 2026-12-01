@@ -3,7 +3,6 @@ import { useNavigate } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Camera, FileUp, Loader2, RefreshCw, ShieldAlert, Sparkles } from 'lucide-react';
 import { api, apiUpload } from '../../../_lib/api';
-import { today } from '../../../_lib/format';
 import type { ExpenseRow } from '../../../_lib/expense';
 import { ExpenseForm, LOW_CONFIDENCE_THRESHOLD, type ExpenseValues } from '../../../_components/ExpenseForm';
 import { ReceiptPreview } from '../../../_components/ReceiptPreview';
@@ -39,6 +38,7 @@ interface ExtractionResponse {
     taxSgstMinor: number | null;
     taxIgstMinor: number | null;
     taxTotalMinor: number | null;
+    paymentMethod?: string | null;
   } | null;
   fieldConfidence: Record<string, number> | null;
   overallConfidence: number | null;
@@ -79,7 +79,8 @@ export default function ScanReceiptPage() {
       setBusyStage('extracting');
       const ext = await api<ExtractionResponse>('GET', `/corp/receipts/${uploaded.id}/extraction`);
       // A readable receipt goes straight to the confirmation screen. An unreadable one stays here for manual entry.
-      if (ext.status === 'DONE' && ext.fields?.amountMinor) {
+      const f = ext.fields;
+      if (ext.status === 'DONE' && f?.amountMinor && f.merchant && f.expenseDate && f.paymentMethod) {
         try {
           const created = await api<ExpenseRow>('POST', '/corp/expenses/from-receipt', { receiptId: ext.id });
           qc.invalidateQueries({ queryKey: ['expenses'] });
@@ -125,9 +126,9 @@ export default function ScanReceiptPage() {
   const initialExpense: Partial<ExpenseRow> | undefined = extraction
     ? {
         merchant: extraction.fields?.merchant ?? '',
-        expenseDate: extraction.fields?.expenseDate ?? today(),
+        expenseDate: extraction.fields?.expenseDate ?? '',
         amountMinor: extraction.fields?.amountMinor ?? undefined,
-        paymentMethod: 'UPI',
+        paymentMethod: extraction.fields?.paymentMethod ?? 'OTHER',
         glAccountId: extraction.suggestedAccount?.id ?? null,
         businessPurpose: extraction.fields?.merchant ? `Receipt from ${extraction.fields.merchant}` : '',
         supplierGstin: extraction.fields?.supplierGstin ?? null,
