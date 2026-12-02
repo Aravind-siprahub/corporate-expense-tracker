@@ -5,6 +5,7 @@ import { audit } from './audit';
 import { route, type Route, type RoutingMember } from './approvalRouting';
 import { approvalRequestEmail, decisionEmail } from './emailTemplates';
 import { WEB_URL, sendMail } from './mail';
+import { notifyChat } from './channels/notify';
 import { inr, type Evaluation } from './policyEngine';
 
 type Tx = Prisma.TransactionClient;
@@ -112,6 +113,7 @@ export function notifyRouted(orgId: string, expenseId: string, plan: Route, need
         link: linkTo(e.id),
       });
       await sendMail(e.submitter.user.email, m.subject, m.text, m.html);
+      await notifyChat(orgId, e.submitterId, `Approved automatically: ${e.merchant}, ${amount}. It is within company policy.`);
       return;
     }
     const recipients = await prisma.orgMember.findMany({
@@ -132,6 +134,7 @@ export function notifyRouted(orgId: string, expenseId: string, plan: Route, need
         link: linkTo(e.id),
       });
       await sendMail(r.user.email, m.subject, m.text, m.html);
+      await notifyChat(orgId, r.id, `${e.submitter.user.name} submitted ${e.merchant}, ${amount}, for your approval. Open the Expense Tracker to review it.`);
     }
   });
 }
@@ -160,5 +163,11 @@ export function notifyDecision(
       link: linkTo(e.id),
     });
     await sendMail(e.submitter.user.email, m.subject, m.text, m.html);
+    const verdict = { APPROVED: 'approved', REJECTED: 'rejected', NEEDS_CLARIFICATION: 'sent back for clarification' }[decision];
+    await notifyChat(
+      orgId,
+      e.submitterId,
+      `Your expense ${e.merchant}, ${inr(e.amountMinor)}, was ${verdict}${comment ? `. Comment: ${comment}` : '.'}`,
+    );
   });
 }

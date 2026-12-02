@@ -1,6 +1,7 @@
 # WhatsApp setup: getting the Meta credentials (Phase 11)
 
-Status: **setup guide only. The WhatsApp webhook and adapter are not built yet.** Follow this first so the real values are ready.
+Status: **the WhatsApp webhook and adapter are built** (`apps/backend/src/channels/whatsapp.ts`, `routes/whatsappWebhook.ts`).
+Follow Steps 7 and 8 to connect Meta to your running backend. The webhook path is `/webhooks/whatsapp`.
 Meta changes its console menus often, so if a name below differs on screen, search Meta's current "WhatsApp Cloud API: Get started"
 documentation for the same item. Never paste real values into this repository, into chat, or into screenshots. They go in the
 backend `.env` only (it is git-ignored).
@@ -66,12 +67,23 @@ Meta can only call a public **HTTPS** URL. It cannot reach `localhost`.
   Free addresses change on restart, so you would update Meta's callback URL each time.
 - **Production:** a hosted API with a fixed address. **Needs decision** (hosting).
 
-The webhook will be served at `https://<your-public-address>/corp/channels/whatsapp/webhook` (this path is the plan; it exists once the adapter is built).
+The webhook is served at `https://<your-public-address>/webhooks/whatsapp` (same style as Slack's `/webhooks/slack`).
+Quick check once the backend and tunnel are running: opening `https://<your-public-address>/webhooks/whatsapp` in a browser must show
+`{"message":"Verification failed"}` (403). That proves Meta's request would reach the backend.
+
+**Local tunnel with ngrok (free):** install it (`winget install ngrok.ngrok`), run `ngrok config add-authtoken <token from dashboard.ngrok.com>` once,
+then keep this running next to the backend (the backend listens on the `PORT` in `.env`, 3001 by default):
+
+```powershell
+ngrok http 3001
+```
+
+Use the `https://....ngrok-free.app` address it prints. A free address changes each time ngrok restarts, so redo Step 8 then.
 
 ## Step 8: Register the webhook (after the adapter is built)
 
 App dashboard, **WhatsApp, Configuration, Webhook, Edit**:
-1. **Callback URL:** the address from Step 7 with the path above.
+1. **Callback URL:** `https://<your-public-address>/webhooks/whatsapp`.
 2. **Verify token:** the value of `WHATSAPP_VERIFY_TOKEN`.
 3. Click **Verify and save**. Meta sends a GET with a challenge; the backend must answer it. This will only succeed once the webhook is running.
 4. **Webhook fields, Manage:** subscribe to **messages**.

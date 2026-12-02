@@ -11,6 +11,8 @@ import { getAdapter, simulatorEnabled, type MessageChannel, type NormalizedMessa
 import { mask, tryLinkFromMessage } from './linking';
 import './console';
 import './slack';
+import './whatsapp';
+import './email';
 
 export const UNKNOWN_SENDER_REPLY =
   "Sorry, this number isn't linked to an expense account yet. Open the Expense Tracker app, go to Settings, and follow the steps to link it.";

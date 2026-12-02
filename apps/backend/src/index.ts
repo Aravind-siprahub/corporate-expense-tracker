@@ -17,8 +17,11 @@ import { approvals } from './routes/corp/approvals';
 import { aiStats } from './routes/corp/aiStats';
 import { channels } from './routes/corp/channels';
 import { slackWebhook } from './routes/slackWebhook';
+import { whatsappWebhook } from './routes/whatsappWebhook';
 import { dev } from './routes/dev';
 import { startWorker } from './pipeline/worker';
+import { ingestMessage } from './channels/ingest';
+import { startEmailPoller } from './channels/email';
 import { startRetentionJob } from './retention';
 import { receipts } from './routes/corp/receipts';
 
@@ -78,6 +81,7 @@ app.use(
   }),
 );
 app.use(slackWebhook); // reads its own raw body, so it comes before the JSON parser
+app.use(whatsappWebhook); // same: Meta signs the raw bytes
 app.use(express.json({ limit: '100kb' }));
 
 app.get('/', (_req, res) => {
@@ -113,4 +117,5 @@ if (require.main === module) {
   // One process works through the queue of chat messages. (A single worker keeps each person's messages in order.)
   startWorker();
   startRetentionJob();
+  startEmailPoller(ingestMessage); // only runs when EMAIL_INBOX and the Entra settings are set
 }
