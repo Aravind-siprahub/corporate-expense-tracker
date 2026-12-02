@@ -1,7 +1,7 @@
 import { useNavigate } from 'react-router-dom';
 import { useEffect, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Archive, Check, Eye, EyeOff, LogOut, User } from 'lucide-react';
+import { Archive, Check, Copy, Eye, EyeOff, LogOut, MessageSquare, Trash2, User } from 'lucide-react';
 import { api, setToken } from '../../_lib/api';
 import { Label, Loading, Notice, PageHeader, Panel, btn, btnGhost, input, useMe } from '../../_components/Shell';
 import { SettingsArt } from '../../_components/Illustrations';
@@ -88,6 +88,123 @@ function RetentionPanel() {
           <button className={btn} disabled={save.isPending || q.isLoading}>{save.isPending ? 'Saving…' : 'Save'}</button>
         </div>
       </form>
+    </Panel>
+  );
+}
+
+type ChatChannel = 'WHATSAPP' | 'SLACK' | 'EMAIL';
+interface LinkedChannel {
+  id: string;
+  channel: string;
+  /** Only the last 4 characters are ever sent by the server. */
+  account: string;
+  verifiedAt: string | null;
+}
+
+const CHANNELS: { key: ChatChannel; label: string; how: string }[] = [
+  { key: 'WHATSAPP', label: 'WhatsApp', how: 'Send the code as a WhatsApp message to the company number from the phone you want to link.' },
+  { key: 'SLACK', label: 'Slack', how: 'Send the code as a direct message to the Expense Tracker app in Slack.' },
+  { key: 'EMAIL', label: 'Email', how: 'Email the code (as the subject or the first line) to the company expenses mailbox from the address you want to link.' },
+];
+const channelLabel = (c: string) => CHANNELS.find((x) => x.key === c)?.label ?? c;
+
+/** Link a WhatsApp number, Slack account or email address, so receipts and expenses can be sent from chat. */
+function ChannelsPanel() {
+  const qc = useQueryClient();
+  const [selected, setSelected] = useState<ChatChannel>('WHATSAPP');
+  const [issued, setIssued] = useState<{ channel: ChatChannel; code: string; expiresAt: string } | null>(null);
+  const [copied, setCopied] = useState(false);
+  const linked = useQuery({ queryKey: ['channels'], queryFn: () => api<LinkedChannel[]>('GET', '/corp/channels') });
+
+  const makeCode = useMutation({
+    mutationFn: (channel: ChatChannel) => api<{ code: string; expiresAt: string }>('POST', '/corp/channels/link-code', { channel }),
+    onSuccess: (r, channel) => {
+      setIssued({ channel, code: r.code, expiresAt: r.expiresAt });
+      setCopied(false);
+    },
+  });
+  const unlink = useMutation({
+    mutationFn: (id: string) => api('DELETE', `/corp/channels/${id}`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['channels'] }),
+  });
+
+  const copy = async () => {
+    if (!issued) return;
+    try {
+      await navigator.clipboard.writeText(issued.code);
+      setCopied(true);
+    } catch {
+      /* the code is on screen; the person can type it */
+    }
+  };
+  const current = CHANNELS.find((c) => c.key === selected)!;
+
+  return (
+    <Panel title="Connected messaging channels" icon={MessageSquare} tone="teal">
+      <Notice error={makeCode.error ?? unlink.error ?? linked.error} />
+      <p className="mb-3 text-xs text-slate-500">
+        Link your WhatsApp number, Slack account or email address to submit receipt photos and expenses from chat. Nothing is submitted until you confirm it.
+      </p>
+
+      <div className="mb-4 space-y-2">
+        {linked.isLoading && <p className="text-sm text-slate-500">Loading…</p>}
+        {linked.data?.length === 0 && <p className="text-sm text-slate-500">No accounts linked yet.</p>}
+        {linked.data?.map((l) => (
+          <div key={l.id} className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2">
+            <div>
+              <p className="text-sm font-medium text-slate-800">{channelLabel(l.channel)}</p>
+              <p className="text-xs text-slate-500">{l.account}</p>
+            </div>
+            <button
+              type="button"
+              className="rounded-lg p-2 text-slate-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
+              aria-label={`Unlink ${channelLabel(l.channel)} ${l.account}`}
+              disabled={unlink.isPending}
+              onClick={() => {
+                if (window.confirm(`Unlink ${channelLabel(l.channel)} ${l.account}? You can link it again later.`)) unlink.mutate(l.id);
+              }}
+            >
+              <Trash2 size={16} />
+            </button>
+          </div>
+        ))}
+      </div>
+
+      <Label>Link a new account</Label>
+      <div className="mb-3 flex flex-wrap gap-2" role="radiogroup" aria-label="Channel">
+        {CHANNELS.map((c) => (
+          <button
+            key={c.key}
+            type="button"
+            role="radio"
+            aria-checked={selected === c.key}
+            onClick={() => {
+              setSelected(c.key);
+              setIssued(null);
+            }}
+            className={`rounded-full border px-4 py-1.5 text-sm ${selected === c.key ? 'border-teal-600 bg-teal-50 font-medium text-teal-700' : 'border-slate-200 text-slate-600 hover:bg-slate-50'}`}
+          >
+            {c.label}
+          </button>
+        ))}
+      </div>
+      <button type="button" className={btn} disabled={makeCode.isPending} onClick={() => makeCode.mutate(selected)}>
+        {makeCode.isPending ? 'Creating…' : `Get a ${current.label} link code`}
+      </button>
+
+      {issued && issued.channel === selected && (
+        <div className="mt-4 rounded-xl border border-teal-200 bg-teal-50 p-4">
+          <div className="flex items-center justify-between gap-3">
+            <p className="font-mono text-2xl font-semibold tracking-widest text-teal-800">{issued.code}</p>
+            <button type="button" className={btnGhost} onClick={copy}>
+              {copied ? <Check size={16} /> : <Copy size={16} />} {copied ? 'Copied' : 'Copy'}
+            </button>
+          </div>
+          <p className="mt-2 text-xs text-slate-600">
+            {current.how} It works once and expires at {new Date(issued.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} (15 minutes). Then refresh this page to see the linked account.
+          </p>
+        </div>
+      )}
     </Panel>
   );
 }
@@ -193,6 +310,10 @@ export default function Settings() {
           <RetentionPanel />
         </div>
       )}
+
+      <div className="mt-5 lg:max-w-[60%]">
+        <ChannelsPanel />
+      </div>
 
       <div className="mt-5 lg:max-w-[60%]">
         <InstallPanel />
