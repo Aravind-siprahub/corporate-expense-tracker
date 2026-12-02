@@ -4,7 +4,7 @@ An expense system for companies. Employees submit expenses from the **web**, **A
 
 All amounts are in Indian Rupees (₹), stored as integers in paise. It does not connect to bank accounts.
 
-> **Status: proof of concept** on the `corp-poc` branch. It was split from an earlier family expense app (Phase 1) and keeps its own database. The product requirements are in [Corporate_Expense_Tracker_PRD.md](Corporate_Expense_Tracker_PRD.md).
+> **Status: proof of concept** on the `corp-poc` branch. It was split from an earlier family expense app (Phase 1) and keeps its own database. The product requirements are in [docs/Corporate_Expense_Tracker_PRD.md](docs/Corporate_Expense_Tracker_PRD.md).
 
 ## What it does
 

@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Product** | `corporate-expense-tracker` (working name), AI-powered corporate expense management |
-| **Status** | Draft for review and approval. Nothing has been implemented. |
+| **Status** | Proof of concept built and internally tested (section 6.2). Live verification of WhatsApp, email and Slack is pending external accounts. Final readiness: [docs/poc-readiness-report.md](poc-readiness-report.md). |
 | **Version / date** | 0.1, 27 November 2026 |
 | **Based on** | Review of the existing Family Expense Tracker code (branch `as/vite`) |
 | **Audience** | Management, developers, testers, designers |
@@ -169,9 +169,9 @@ Accounting and ERP integrations, company cards, advanced analytics, automated pa
 | Super admin, multi-company | F | after POC |
 | Payments, ERP, card feeds | F | after POC |
 
-### 6.2 Implementation status and test results (as built, 1 Dec 2026)
+### 6.2 Implementation status and test results (as built, updated 2 Dec 2026)
 
-Build phases (numbered by delivery order in the repository, not by the plan phases above): 1 isolation, 3 to 4 organisations, roles, hierarchy, invites and audit log, 5 manual expenses, 6 Chart of Accounts, 7 policies, 8 manager approval, 9 AI receipt reading, 10 employee confirmation, 13 common processing pipeline for all channels, and **14 hardening (this section)**. Phases 11 (WhatsApp) and 12 are not yet delivered.
+Build phases (numbered by delivery order in the repository, not by the plan phases above): 1 isolation, 3 to 4 organisations, roles, hierarchy, invites and audit log, 5 manual expenses, 6 Chart of Accounts, 7 policies, 8 manager approval, 9 AI receipt reading, 10 employee confirmation, 13 common processing pipeline for all channels, 14 hardening, **11 WhatsApp, 12 Slack and inbound email, and 15 internal testing (below)**. Slack, WhatsApp and email are implemented and tested in code; live verification of each is pending its external account (see the readiness report).
 
 **Phase 14 as built**
 - **Receipt storage:** receipts are written through one storage layer, to a private local folder or an S3-compatible bucket (`S3_*` settings). File types are verified from the bytes, not the name; limit 10 MB and 5 PDF pages.
@@ -180,11 +180,19 @@ Build phases (numbered by delivery order in the repository, not by the plan phas
 - **Audit integrity:** each audit entry carries the hash of the one before it, per organisation, and `GET /corp/audit/verify` recomputes the chain. Entries from before the chain existed are reported separately as unchained.
 - **Duplicates:** same file (hash) or same supplier GSTIN and invoice number, looked up only inside the organisation, shown as a warning on both web and mobile.
 
+**Phases 11, 12 and 15 as built**
+- **WhatsApp (Phase 11), implemented, live verification pending.** Meta-signed webhook (`POST /webhooks/whatsapp`, signature checked on the raw body, retries stored once), photo, PDF and text messages, phone linking by one-time code (15 minutes, once, hash only), replies through the Graph API, and approval notices. Sending is blocked by Meta on the test account (error 131031: business profile, business verification and payment method are incomplete). Message templates are still needed for notices outside the 24-hour window.
+- **Slack (Phase 12), implemented, live verification pending.** Signed events, direct messages only, file download, replies in the same DM. Needs `SLACK_BOT_TOKEN` and `SLACK_SIGNING_SECRET`.
+- **Email inbound (Phase 12), implemented, live verification pending.** Reads one mailbox through Microsoft Graph by polling, refuses mail that fails SPF, DKIM or DMARC (switchable), ignores auto-replies, bounces and mailing lists, takes the first usable attachment, links an address by a one-time code, and replies by email. Off until `EMAIL_INBOX` and the Entra permissions `Mail.Read` and `Mail.ReadWrite` are set.
+- **Approval notices in chat.** "Waiting for you", approved, rejected and sent back also go to linked WhatsApp and Slack accounts; a failed chat message never blocks the approval (the email still goes out).
+- **Linking screens.** Web Settings and mobile Settings both link, list and unlink WhatsApp, Slack and email accounts.
+- **Phase 15 internal testing.** Results and the coverage map are in [phase-15-internal-testing.md](phase-15-internal-testing.md).
+
 **Test results**
 
 | Check | Result |
 |---|---|
-| Backend suite (all `tests/**/*.test.ts`, run one at a time) | 332 of 332 passed, 0 failed, 0 skipped |
+| Backend suite (all `tests/**/*.test.ts`, run one at a time) | 390 of 390 passed, 0 failed, 0 skipped (2 Dec 2026) |
 | Web tests | 38 of 38 passed |
 | Mobile tests | 6 of 6 passed |
 | Type checks (backend, web, mobile), mobile lint | clean |
@@ -197,9 +205,10 @@ Build phases (numbered by delivery order in the repository, not by the plan phas
 
 **Known gaps**
 - Camera capture of a live photo on the phone was not completed here, because the camera would photograph whatever is in front of it and send it to Groq. The camera screen opens, and a captured photo goes through the same upload as a gallery image.
-- `RECEIPT_ENCRYPTION_KEY` is not set in the local `.env`, so receipts stored there are not encrypted until it is set. Encryption was tested with a key set for the test run only.
+- `RECEIPT_ENCRYPTION_KEY` is now set in the local `.env`. It must also be set on the hosting service (it is in `render.yaml`, and `DEPLOY.md` lists it); without it receipts would be stored unencrypted.
 - The S3 storage is covered by automated tests only, not checked against a live bucket.
-- Phases 11 (WhatsApp) and 12, and the plan phases for Slack, email and SMS, are pending.
+- WhatsApp, Slack and inbound email have not been run against real accounts. SMS is not started.
+- Reports, data export, hosting and store releases are not started.
 
 ---
 

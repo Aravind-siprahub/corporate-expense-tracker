@@ -46,13 +46,16 @@ Use a **separate** Neon database (or a new branch) for production, not the one h
 | `DATABASE_URL` | Neon pooled string |
 | `DATABASE_URL_UNPOOLED` | Neon direct string |
 | `PAYMENT_ENCRYPTION_KEY` | the base64 key from step 0 |
+| `RECEIPT_ENCRYPTION_KEY` | a second, different 32-byte base64 key (same command as step 0). **Required**: without it receipt files are stored unencrypted. Back it up; losing it makes stored receipts unreadable |
+| `AI_PROVIDER`, `GROQ_API_KEY` | how receipts are read (`groq`), and its key |
+| `WHATSAPP_*`, `SLACK_*`, `EMAIL_INBOX` | the chat and email channels; each stays off until its values are set (can be added later, see README) |
 | `WEB_URL` | your Vercel address (you get it in step 3; use a placeholder now and edit later) |
 | `CORS_ORIGINS` | the same Vercel address, no trailing slash |
 | `ENTRA_TENANT_ID`, `ENTRA_CLIENT_ID`, `ENTRA_CLIENT_SECRET` | from step 4 (can be added later) |
 | `MAIL_SENDER` | the no-reply mailbox, e.g. `noreply@yourcompany.com` |
 | `MAIL_FROM_NAME` | optional, default `Expense Tracker` |
 
-`JWT_SECRET` is generated for you. `TRUST_PROXY=1` is already set.
+`JWT_SECRET` is generated for you. `TRUST_PROXY=1` and `NODE_ENV=production` are already set.
 
 - [ ] Wait for the first deploy. The build applies the database migrations, then builds the API.
 - [ ] Open `https://<your-service>.onrender.com/`. It should show `{"ok":true,"service":"corporate-expense-tracker-api"}`.

@@ -20,6 +20,8 @@ services:
     envVars:
       - key: NODE_VERSION
         value: 22
+      - key: NODE_ENV # production mode: also keeps the development simulator off, whatever else is set
+        value: production
       - key: TRUST_PROXY # Render puts one proxy in front of the API; needed for correct rate limiting
         value: "1"
       - key: JWT_SECRET
@@ -44,4 +46,28 @@ services:
       - key: MAIL_SENDER # email: the no-reply mailbox, e.g. noreply@yourcompany.com
         sync: false
       - key: MAIL_FROM_NAME # optional display name, default "Expense Tracker"
+        sync: false
+      # Receipt files are sealed with this key before they are stored. Without it they would be stored unencrypted.
+      - key: RECEIPT_ENCRYPTION_KEY # 32 random bytes, base64 (see DEPLOY.md). Back it up.
+        sync: false
+      - key: AI_PROVIDER # groq or claude
+        sync: false
+      - key: GROQ_API_KEY # receipt reading (when AI_PROVIDER=groq)
+        sync: false
+      - key: GROQ_MODEL # optional
+        sync: false
+      # Chat and email channels. Each one stays off until its values are set (can be added later).
+      - key: WHATSAPP_APP_SECRET
+        sync: false
+      - key: WHATSAPP_ACCESS_TOKEN
+        sync: false
+      - key: WHATSAPP_PHONE_NUMBER_ID
+        sync: false
+      - key: WHATSAPP_VERIFY_TOKEN
+        sync: false
+      - key: SLACK_BOT_TOKEN
+        sync: false
+      - key: SLACK_SIGNING_SECRET
+        sync: false
+      - key: EMAIL_INBOX # the mailbox that receives expenses
         sync: false
