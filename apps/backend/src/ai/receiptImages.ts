@@ -50,3 +50,30 @@ export async function receiptToModelImages(buffer: Buffer, mimeType: AllowedRece
   if (mimeType === 'application/pdf') return renderPdfPages(buffer);
   return [await shrink(buffer)];
 }
+
+/** Width of the enlarged strips used to re-read the GSTIN. Wide enough that small print becomes large print. */
+export const GSTIN_STRIP_WIDTH_PX = 1800;
+/** How much of the receipt, from the top and from the bottom, is cut out as a strip (a GSTIN is printed in one or the other). */
+const GSTIN_STRIP_FRACTION = 0.4;
+
+/**
+ * Two enlarged strips of a photographed receipt: the top part and the bottom part. A shop prints its GSTIN in the header or
+ * in the footer, and on a tall narrow receipt the whole-picture view makes that line too small to read letter by letter
+ * (a B looks like an E). Enlarging just the strips gives the reader the detail. PDFs are drawn sharply already, so only
+ * photos are handled here; returns an empty list for anything else or when the picture is too small to benefit.
+ */
+export async function receiptToGstinStrips(buffer: Buffer, mimeType: AllowedReceiptMime): Promise<Buffer[]> {
+  if (mimeType === 'application/pdf') return [];
+  const upright = await sharp(buffer, { failOn: 'none' }).rotate().toBuffer({ resolveWithObject: true });
+  const { width, height } = upright.info;
+  if (!width || !height || width < 200 || height < 200) return [];
+  const stripHeight = Math.max(1, Math.round(height * GSTIN_STRIP_FRACTION));
+  const cut = async (top: number) =>
+    sharp(upright.data)
+      .extract({ left: 0, top, width, height: stripHeight })
+      .resize({ width: GSTIN_STRIP_WIDTH_PX, kernel: 'lanczos3' })
+      .flatten({ background: '#ffffff' })
+      .jpeg({ quality: 88 })
+      .toBuffer();
+  return [await cut(0), await cut(height - stripHeight)];
+}

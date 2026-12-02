@@ -340,7 +340,7 @@ export function CorporateExpenseForm({
                 autoCapitalize="characters"
                 autoCorrect={false}
                 maxLength={15}
-                placeholder="27AAPFU0939F1ZV"
+                placeholder="e.g. 27AAPFU0939F1ZV"
               />
             </View>
             <View>

@@ -8,7 +8,9 @@ export function describeFlag(flag: string, flags: string[], table: Record<string
   if (flag === 'INVALID_GSTIN') {
     const printed = flags.find((x) => x.startsWith('PRINTED_GSTIN:'))?.slice('PRINTED_GSTIN:'.length);
     const base = table[flag] ?? fallback;
-    return printed ? `${base} The reader saw ${printed}, which may be misread. Compare it with the receipt.` : base;
+    return printed
+      ? `The GSTIN printed on the receipt, ${printed}, does not pass the official GSTIN check, so the field was left empty. If the receipt shows a different number, type it in. Otherwise leave it empty, or ask the shop for a corrected bill.`
+      : base;
   }
   if (flag === 'TOTAL_MISMATCH') {
     const expected = Number(flags.find((x) => x.startsWith('EXPECTED_TOTAL:'))?.slice('EXPECTED_TOTAL:'.length));
