@@ -108,13 +108,19 @@ export function DashboardScreen() {
     refetchInterval: live,
   });
 
+  // Refetch once each time the screen gains focus. Depend only on the (stable) refetch functions: the query result
+  // objects change on every fetch, and depending on them made this effect re-run after each refetch, in an endless loop.
+  const { refetch: refetchOrg } = org;
+  const { refetch: refetchRecent } = recent;
+  const { refetch: refetchUnconfirmed } = unconfirmed;
+  const { refetch: refetchApprovals } = approvals;
   useFocusEffect(
     useCallback(() => {
-      void org.refetch();
-      void recent.refetch();
-      void unconfirmed.refetch();
-      if (isApprover) void approvals.refetch();
-    }, [approvals, isApprover, org, recent, unconfirmed]),
+      void refetchOrg();
+      void refetchRecent();
+      void refetchUnconfirmed();
+      if (isApprover) void refetchApprovals();
+    }, [isApprover, refetchOrg, refetchRecent, refetchUnconfirmed, refetchApprovals]),
   );
 
   const waitingToConfirm = unconfirmed.data?.items ?? [];
