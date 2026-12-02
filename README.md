@@ -28,10 +28,10 @@ Every channel is reduced to the same message shape and handled by one pipeline: 
 | --- | --- |
 | Development simulator (`POST /dev/simulate`) | Built. Off unless `ENABLE_DEV_SIMULATOR=true`, and never in production. |
 | Slack | **Built (Phase 12).** Signed webhook at `POST /webhooks/slack`, direct messages only, retry-safe, receipt files, replies in the same DM. Needs `SLACK_BOT_TOKEN` and `SLACK_SIGNING_SECRET`; without them the webhook answers 503. |
-| Email (inbound) | Planned (Phase 12). Outbound email (invites, resets) already works through Microsoft Graph. |
-| WhatsApp | **Pending.** Waiting on Meta business account setup. Configuration variables and the setup guide are in place: [docs/whatsapp-setup.md](docs/whatsapp-setup.md). |
+| Email (inbound) | **Built (Phase 12), live verification pending a mailbox.** Reads unread mail from one mailbox through Microsoft Graph, refuses senders that fail SPF/DKIM/DMARC, ignores auto-replies and mailing lists, takes the first receipt attachment, and replies by email. Off until `EMAIL_INBOX` is set (see Email setup). Outbound email (invites, resets) already works. |
+| WhatsApp | **Implemented (Phase 11), live verification pending.** Signed webhook at `/webhooks/whatsapp`, receipts (photo/PDF) and text, phone linking by one-time code, approval notices. The code is tested; sending is blocked until the Meta business account is unlocked (error 131031: business profile, business verification and payment method). See [docs/whatsapp-setup.md](docs/whatsapp-setup.md). |
 
-Linking an account: the employee generates a one-time code in the app, then sends it from the account to link. Codes expire in 15 minutes, work once, and only a hash is stored. Unknown senders get one generic reply and nothing of theirs is kept.
+Linking an account: the employee generates a one-time code in the app (Settings on the web and on the phone), then sends it from the account to link. Codes expire in 15 minutes, work once, and only a hash is stored. Unknown senders get one generic reply and nothing of theirs is kept.
 
 Requirements and open decisions per channel: [docs/channel-integration-requirements.md](docs/channel-integration-requirements.md).
 
@@ -41,6 +41,15 @@ Requirements and open decisions per channel: [docs/channel-integration-requireme
 2. Bot scopes: `im:history`, `files:read`, `chat:write`. Subscribe to the `message.im` event.
 3. Set the Events request URL to `<your public address>/webhooks/slack`. Slack sends a one-time challenge, which the API answers once the signing secret is set.
 4. Put the Bot User OAuth Token in `SLACK_BOT_TOKEN` and the Signing Secret in `SLACK_SIGNING_SECRET`, then restart the API.
+
+### Email setup
+
+1. Use the same Entra app registration that sends invites. Add the Microsoft Graph **application** permissions `Mail.Read` and `Mail.ReadWrite`, and grant admin consent.
+2. Restrict the app to the one expenses mailbox with an Exchange Online application access policy, so it cannot read anyone else's mail.
+3. In `.env` set `EMAIL_INBOX` to that mailbox (for example `expenses@yourcompany.com`). Optional: `EMAIL_POLL_SECONDS` (default 60, minimum 15) and `EMAIL_REQUIRE_SENDER_AUTH` (default `true`: mail that did not pass SPF, DKIM or DMARC is refused; `false` only logs it).
+4. Restart the API. The log shows `[email] reading <mailbox> every 60s`. Without `EMAIL_INBOX` the log says inbound email is off and nothing else changes.
+
+An employee links their address by emailing the one-time code (as the subject or the first line) from that address, then mails receipts as attachments (JPEG, PNG, WebP or PDF, 10 MB at most; the first usable attachment is taken).
 
 ## Tech stack
 
@@ -211,9 +220,10 @@ Vercel or similar for the web app, Render for the API, and a PostgreSQL database
 | Phase | Item | Status |
 | --- | --- | --- |
 | 1 to 10 | Isolation, organisations and roles, expenses, chart of accounts, policies, approvals, AI extraction, confirmation | Done |
-| 11 | WhatsApp | **Pending**, waiting on Meta account setup and credentials |
+| 11 | WhatsApp | Implemented; live verification pending (Meta business account locked, error 131031). Message templates still needed for notices outside the 24-hour window |
 | 12 | Slack | Done |
-| 12 | Email inbound | Planned |
+| 12 | Email inbound | Implemented and tested with a simulated mailbox; live verification pending a mailbox and Entra permissions |
 | 13 | Common processing pipeline | Done |
 | 14 | Encrypted receipts, retention, audit chain, duplicate checks | Done |
+| 15 | Internal testing | In progress (see [docs/phase-15-internal-testing.md](docs/phase-15-internal-testing.md)) |
 | Later | Hosting and release (store builds), data export, reports | Not started |

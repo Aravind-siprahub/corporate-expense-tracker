@@ -10,6 +10,11 @@ describe('the message queue worker', () => {
   const made: string[] = [];
   let seq = 0;
 
+  // The queue compares "runAfter" (stamped by this machine's clock) with the database's now(). A computer whose clock runs
+  // a little ahead of the database would make a message created a moment ago "not due yet", so the tests mark messages as
+  // due a few seconds ago instead of relying on the two clocks agreeing.
+  const DUE = () => new Date(Date.now() - 10_000);
+
   const add = async (over: Record<string, unknown> = {}) => {
     const row = await prisma.inboundMessage.create({
       data: {
@@ -17,6 +22,7 @@ describe('the message queue worker', () => {
         providerMessageId: `w-${stamp}-${++seq}`,
         externalIdHash: `hash-${stamp}`,
         externalIdMasked: '••••0000',
+        runAfter: DUE(),
         ...over,
       } as never,
     });
@@ -91,13 +97,13 @@ describe('the message queue worker', () => {
 
     assert.ok(!mine(await claimBatch(50)).includes(m.id), 'not picked up before its time');
 
-    await prisma.inboundMessage.update({ where: { id: m.id }, data: { runAfter: new Date() } });
+    await prisma.inboundMessage.update({ where: { id: m.id }, data: { runAfter: DUE() } });
     await processPending(boom, 50);
     row = await get(m.id);
     assert.equal(row.attempts, 2);
     assert.equal(row.status, 'RECEIVED');
 
-    await prisma.inboundMessage.update({ where: { id: m.id }, data: { runAfter: new Date() } });
+    await prisma.inboundMessage.update({ where: { id: m.id }, data: { runAfter: DUE() } });
     await processPending(boom, 50);
     row = await get(m.id);
     assert.equal(row.status, 'FAILED', 'three attempts, then it stops');
