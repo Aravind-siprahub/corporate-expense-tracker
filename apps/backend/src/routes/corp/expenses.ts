@@ -11,6 +11,7 @@ import { HttpError, parse, requireOrg, wrap } from '../../lib';
 import { audit, clientIp } from '../../audit';
 import { visibleMemberIds } from '../../rbac';
 import { findDuplicates, shapeForViewer } from '../../duplicates';
+import { expenseRef } from '../../pipeline/interactive';
 import { assertNotBlocked, checkExpense, publicViolation, replaceViolations } from '../../policyService';
 import type { Evaluation } from '../../policyEngine';
 import { applyRouting, notifyRouted } from '../../approvalService';
@@ -280,6 +281,7 @@ expenses.get(
     const dups = shapeForViewer(dupMatches, await visibleMemberIds(req.ctx));
     res.json({
       ...view(e),
+      reference: expenseRef(e.id),
       duplicates: {
         hiddenCount: dups.hiddenCount,
         items: dups.items.map(({ reason, expenseId, merchant, amountMinor, expenseDate, status, sameSubmitter }) => ({ reason, expenseId, merchant, amountMinor, expenseDate, status, sameSubmitter })),

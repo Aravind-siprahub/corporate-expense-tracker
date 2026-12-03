@@ -10,6 +10,7 @@ import {
   PAYMENT_LABEL,
   STATUS_LABEL,
   badgeClass,
+  timelineNote,
   type ExpenseDetail,
 } from '../../../_lib/expense';
 import { ViolationList } from '../../../_components/Violations';
@@ -218,6 +219,7 @@ export default function ExpenseDetailPage() {
             )}
             <Row label="Submitted by">{e.submitter.name}</Row>
             <Row label="Source">{e.sourceChannel === 'APP' ? 'App' : e.sourceChannel}</Row>
+            {e.reference && <Row label="Reference">{e.reference}</Row>}
           </dl>
         </Panel>
 
@@ -274,6 +276,7 @@ export default function ExpenseDetailPage() {
             {e.timeline.map((t, i) => (
               <li key={i} className="text-sm">
                 <div className="font-medium text-slate-800">{ACTION_LABEL[t.action] ?? t.action}</div>
+                {timelineNote(t) && <div className="text-xs text-slate-600">{timelineNote(t)}</div>}
                 <div className="text-xs text-slate-500">
                   {t.actor} · {new Date(t.at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}
                 </div>

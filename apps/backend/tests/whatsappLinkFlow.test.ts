@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 import { createHmac, randomBytes } from 'crypto';
 import { startApp, type Ctx, type TestUser } from './helpers';
 import { codeCandidates } from '../src/channels/linking';
+import { normalizeWhatsAppStatuses } from '../src/channels/whatsapp';
+import { processMessage } from '../src/pipeline/process';
 import { digitsOf, linkMessage, resetWhatsappNumberCache, whatsappBusinessNumber, whatsappLinkUrl } from '../src/channels/whatsappNumber';
 
 const SECRET = 'test-app-secret';
@@ -216,5 +218,79 @@ describe('chat commands added with the connect flow (simulator)', () => {
     assert.ok(rows.length >= 2, 'the first draft is kept, not lost');
     assert.equal(await t.prisma.expense.count({ where: { submitterId: emp.memberId, status: { in: ['PENDING_APPROVAL', 'APPROVED'] } } }), 0, 'nothing was submitted without a YES');
     assert.match(await send('no'), /Cancelled/);
+  });
+});
+
+describe('a message we could not deliver is recorded as not delivered (simulated Meta status reports)', () => {
+  const status = (id: string, to: string, st: string, errors?: unknown[]) => ({ id, status: st, recipient_id: to, timestamp: '1', ...(errors ? { errors } : {}) });
+  const wrapStatuses = (statuses: unknown[]) => ({
+    object: 'whatsapp_business_account',
+    entry: [{ id: '1', changes: [{ field: 'messages', value: { messaging_product: 'whatsapp', statuses } }] }],
+  });
+  const locked = [{ code: 131031, title: 'Business Account locked', message: 'Business Account locked', error_data: { details: 'Business account has been locked.' } }];
+
+  it('keeps only failed reports, with the code, and ignores sent, delivered, read and malformed ones', () => {
+    const out = normalizeWhatsAppStatuses(
+      wrapStatuses([status('a', '919000000001', 'failed', locked), status('b', '919000000001', 'delivered'), status('c', '919000000001', 'read'), status('d', '919000000001', 'sent'), status('e', 'bad', 'failed', locked)]),
+    );
+    assert.deepEqual(out, [{ messageId: 'a', recipient: '+919000000001', code: 131031, title: 'Business Account locked' }]);
+    assert.deepEqual(normalizeWhatsAppStatuses({ object: 'page' }), []);
+  });
+
+  let t: Ctx;
+  let emp: TestUser;
+  const from = phone();
+  const post = async (payload: unknown) => {
+    const body = JSON.stringify(payload);
+    return (await fetch(`${t.baseUrl}/webhooks/whatsapp`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-signature-256': sign(body) }, body })).status;
+  };
+  const audits = (action: string) => t.prisma.auditLog.findMany({ where: { organizationId: emp.orgId, action } });
+
+  before(async () => {
+    process.env.WHATSAPP_APP_SECRET = SECRET;
+    process.env.WHATSAPP_ACCESS_TOKEN = ''; // every send fails, as it does while Meta refuses us
+    t = await startApp();
+    emp = await t.register('FailEmp');
+    await t.createOrg(emp, 'Fail Co');
+    const code = await t.call('POST', '/corp/channels/link-code', emp.token, { channel: 'WHATSAPP' });
+    await post(wrap([text(from, code.body.code)]));
+  });
+  after(async () => {
+    delete process.env.WHATSAPP_APP_SECRET;
+    delete process.env.WHATSAPP_ACCESS_TOKEN;
+    await t.prisma.inboundMessage.deleteMany({ where: { organizationId: emp.orgId } });
+    await t.prisma.conversationState.deleteMany({ where: { organizationId: emp.orgId } });
+    await t.close();
+  });
+
+  it('a failed delivery report for a linked employee is audited with the code, and answered 200', async () => {
+    assert.equal(await post(wrapStatuses([status('wamid.OUT1', from, 'failed', locked)])), 200);
+    const rows = await audits('channel.delivery_failed');
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].after.code, 131031);
+    assert.equal(rows[0].after.masked, `••••${from.slice(-4)}`);
+    assert.doesNotMatch(JSON.stringify(rows[0]), new RegExp(from), 'the full number is not written to the log');
+  });
+
+  it('a report for someone who is not an employee is ignored, and delivered or read reports record nothing', async () => {
+    const before = (await audits('channel.delivery_failed')).length;
+    assert.equal(await post(wrapStatuses([status('wamid.OUT2', phone(), 'failed', locked), status('wamid.OUT3', from, 'delivered'), status('wamid.OUT4', from, 'read')])), 200);
+    assert.equal((await audits('channel.delivery_failed')).length, before);
+  });
+
+  it('when our reply cannot be sent, the reply is still stored, nothing breaks, and the audit log says it was not sent', async () => {
+    const msg = text(from, 'help');
+    assert.equal(await post(wrap([msg])), 200);
+    const row = await t.prisma.inboundMessage.findFirst({ where: { channel: 'WHATSAPP', providerMessageId: msg.id } });
+    assert.equal(row.memberId, emp.memberId);
+    const said = await processMessage(row.id); // the send fails: there is no access token
+    assert.ok(said.length > 0 && /receipt/i.test(said.join(' ')), 'the help text was still produced');
+    const stored = await t.prisma.inboundMessage.findUnique({ where: { id: row.id } });
+    assert.deepEqual(stored.replies, said, 'what we tried to say is kept');
+    const rows = await audits('channel.reply_not_sent');
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].entityId, row.id);
+    assert.match(rows[0].after.reason, /WHATSAPP_ACCESS_TOKEN/);
+    assert.equal(await t.prisma.expense.count({ where: { submitterId: emp.memberId } }), 0, 'no expense was created or lost by the failure');
   });
 });

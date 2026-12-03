@@ -5,7 +5,8 @@ import { audit } from './audit';
 import { route, type Route, type RoutingMember } from './approvalRouting';
 import { approvalRequestEmail, decisionEmail } from './emailTemplates';
 import { WEB_URL, sendMail } from './mail';
-import { notifyChat } from './channels/notify';
+import { notifyChat, notifyExpense } from './channels/notify';
+import { approvedText, autoApprovedText, clarificationMessage, expenseRef, rejectedText } from './pipeline/interactive';
 import { inr, type Evaluation } from './policyEngine';
 
 type Tx = Prisma.TransactionClient;
@@ -113,7 +114,7 @@ export function notifyRouted(orgId: string, expenseId: string, plan: Route, need
         link: linkTo(e.id),
       });
       await sendMail(e.submitter.user.email, m.subject, m.text, m.html);
-      await notifyChat(orgId, e.submitterId, `Approved automatically: ${e.merchant}, ${amount}. It is within company policy.`);
+      await notifyExpense(orgId, e.submitterId, e.id, { kind: 'text', text: autoApprovedText(expenseRef(e.id), e.amountMinor) });
       return;
     }
     const recipients = await prisma.orgMember.findMany({
@@ -163,11 +164,17 @@ export function notifyDecision(
       link: linkTo(e.id),
     });
     await sendMail(e.submitter.user.email, m.subject, m.text, m.html);
-    const verdict = { APPROVED: 'approved', REJECTED: 'rejected', NEEDS_CLARIFICATION: 'sent back for clarification' }[decision];
-    await notifyChat(
+    // The employee hears it in the same words whichever way it was decided; WhatsApp adds a button to answer a question.
+    const ref = expenseRef(e.id);
+    await notifyExpense(
       orgId,
       e.submitterId,
-      `Your expense ${e.merchant}, ${inr(e.amountMinor)}, was ${verdict}${comment ? `. Comment: ${comment}` : '.'}`,
+      e.id,
+      decision === 'APPROVED'
+        ? { kind: 'text', text: approvedText(ref, e.amountMinor) }
+        : decision === 'REJECTED'
+          ? { kind: 'text', text: rejectedText(ref, comment) }
+          : clarificationMessage(e.id, ref, comment),
     );
   });
 }

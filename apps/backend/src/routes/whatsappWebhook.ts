@@ -1,7 +1,8 @@
 import express, { Router } from 'express';
 import { wrap } from '../lib';
 import { ingestMessage } from '../channels/ingest';
-import { normalizeWhatsAppPayload, verifyWhatsAppSignature, whatsappConfigured, whatsappVerifyChallenge } from '../channels/whatsapp';
+import { normalizeWhatsAppPayload, normalizeWhatsAppStatuses, verifyWhatsAppSignature, whatsappConfigured, whatsappVerifyChallenge } from '../channels/whatsapp';
+import { recordFailedDeliveries } from '../channels/deliveryStatus';
 
 export const whatsappWebhook = Router();
 
@@ -47,6 +48,8 @@ whatsappWebhook.post(
         return;
       }
     }
+    // Meta's reports about messages we sent. Only failures are recorded; this can never fail the delivery.
+    await recordFailedDeliveries(normalizeWhatsAppStatuses(payload));
     res.status(200).json({ ok: true });
   }),
 );

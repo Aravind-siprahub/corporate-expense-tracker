@@ -66,18 +66,24 @@ describe('whatsapp payload normalising', () => {
 
 describe('whatsapp adapter', () => {
   const cfg = () => ({ accessToken: 'tok', phoneNumberId: '123456789012345', graphVersion: 'v25.0' });
-  it('sends a text message to the digits of the number with the bearer token', async () => {
+  /** These tests are about the request itself, so the send pause (which reads the shared audit log) is switched off. */
+  const open = async () => undefined;
+  it('sends a text message to the digits of the number with the bearer token, and returns Meta\'s message id', async () => {
     let call: { url: string; auth: string | null; body: any } | null = null;
-    const a = createWhatsAppAdapter(cfg, async (url, init) => {
-      call = { url, auth: new Headers(init?.headers).get('authorization'), body: JSON.parse(String(init?.body)) };
-      return Response.json({ messages: [{ id: 'x' }] });
-    });
-    await a.send('+919876543210', 'hi');
+    const a = createWhatsAppAdapter(
+      cfg,
+      async (url, init) => {
+        call = { url, auth: new Headers(init?.headers).get('authorization'), body: JSON.parse(String(init?.body)) };
+        return Response.json({ messages: [{ id: 'wamid.OUT' }] });
+      },
+      open,
+    );
+    assert.equal(await a.send('+919876543210', 'hi'), 'wamid.OUT');
     assert.equal(call!.url, 'https://graph.facebook.com/v25.0/123456789012345/messages');
     assert.equal(call!.auth, 'Bearer tok');
     assert.equal(call!.body.to, '919876543210');
     assert.equal(call!.body.text.body, 'hi');
-    const bad = createWhatsAppAdapter(cfg, async () => Response.json({ error: { code: 131047 } }, { status: 400 }));
+    const bad = createWhatsAppAdapter(cfg, async () => Response.json({ error: { code: 131047 } }, { status: 400 }), open);
     await assert.rejects(bad.send('+919876543210', 'hi'), /131047/);
     await assert.rejects(createWhatsAppAdapter(() => ({})).send('+91', 'hi'), /not set/);
   });
@@ -95,6 +101,17 @@ describe('whatsapp adapter', () => {
     const zip = createWhatsAppAdapter(cfg, async () => Response.json({ url: 'https://x.fbcdn.net/z', mime_type: 'application/zip' }));
     await assert.rejects(zip.fetchAttachment({ mediaId: '555111' }), /Unsupported/);
     await assert.rejects(a.fetchAttachment({ mediaId: '../etc' }), /media id/);
+  });
+  it('accepts the host Meta really serves media from (lookaside.fbsbx.com), and only that exact host under fbsbx.com', async () => {
+    const real = createWhatsAppAdapter(cfg, async (url) => {
+      if (url.includes('graph.facebook.com')) return Response.json({ url: 'https://lookaside.fbsbx.com/whatsapp_business/attachments/?mid=1&ext=2&hash=3', mime_type: 'image/jpeg', file_size: 5 });
+      return new Response(Buffer.from('photo'), { status: 200 });
+    });
+    assert.equal((await real.fetchAttachment({ mediaId: '555111' })).toString(), 'photo');
+    for (const bad of ['https://evil.fbsbx.com/x', 'https://fbsbx.com/x', 'https://lookaside.fbsbx.com.evil.example/x', 'http://lookaside.fbsbx.com/x']) {
+      const a = createWhatsAppAdapter(cfg, async () => Response.json({ url: bad, mime_type: 'image/jpeg', file_size: 5 }));
+      await assert.rejects(a.fetchAttachment({ mediaId: '555111' }), /non-Meta/, bad);
+    }
   });
 });
 

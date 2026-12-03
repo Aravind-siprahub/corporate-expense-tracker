@@ -339,6 +339,12 @@ export class FakeExtractor implements Extractor {
     if (rawText.includes('FAIL_EXTRACTION')) {
       throw new Error('Simulated AI provider timeout or error');
     }
+    // Stands in for pdf.js refusing a password-protected PDF (its error is named PasswordException).
+    if (rawText.includes('PASSWORD_PROTECTED_PDF')) {
+      const e = new Error('No password given');
+      e.name = 'PasswordException';
+      throw e;
+    }
 
     const yesterday = dateInTimezone(input.timezone, input.now, -1);
 

@@ -27,7 +27,7 @@ What was actually tested, and how. "Simulated" means a signed request made by ha
 | App secret in `.env` | Restored after the token change; Meta accepts it (checked 2026-12-03). Without it every real webhook gets 503 | Real |
 | WhatsApp account has the app subscribed | Yes (`subscribed_apps` lists "Corporate Expense Tracker") | Real |
 | Callback URL registered in Meta | Yes: `https://reemerge-stony-skating.ngrok-free.dev/webhooks/whatsapp`, active, `messages` subscribed (webhook version v27.0; the backend sends with v25.0, and both versions answer) | Real (read back from Meta) |
-| **First real inbound WhatsApp message** (2026-12-03 06:23 UTC) | **Arrived, signed, accepted (200); the code linked a phone to Demo Manager.** Replies back to WhatsApp are refused by Meta with 131005 (access denied), so the employee does not see the "Linked" reply or any confirmation text yet | **Real** |
+| **First real inbound WhatsApp message** (2026-12-03 06:23 UTC) | **Arrived, signed, accepted (200); the code linked a phone to Demo Manager.** Replies back to WhatsApp do not arrive: Meta first refused them (131005, fixed with a System User token), then accepted one and reported delivery failed with 131031 (Business Account locked), so the employee does not see the "Linked" reply or any confirmation text yet | **Real** |
 | Meta dashboard "Test" event reaching the backend | **Not received.** The ngrok agent log, which records every connection, shows no connection from anyone but this machine. So either Test was not clicked, or Meta could not connect | Real |
 | Client certificate (mutual TLS) option | Not expected to block delivery: Meta presents a certificate and the server may ignore it. Our backend does not check it and relies on the signature check instead. Not proven, because no Meta connection has been seen | Meta docs, not tested |
 | Real WhatsApp round trip (phone sends, backend replies) | **Not done** | n/a |
@@ -167,3 +167,7 @@ Then restart the backend. When all four are set, tell me and I will build and te
 - Employees link their number with a one-time code sent from that number (15 minutes, single use), already built in the common pipeline.
 - Group chats are refused (recommended). Chat retention is a company decision.
 - Rotate the access token and the app secret if anyone who had them leaves, or if either appears in a log or screenshot.
+
+## Interactive messages and the send pause
+
+Replies use WhatsApp reply buttons and lists (see [whatsapp-interactive-flow.md](whatsapp-interactive-flow.md)). If Meta reports error 131031 (account locked), sending to WhatsApp pauses for `WHATSAPP_PAUSE_MINUTES` (default 60) so the locked account is not hit repeatedly; the pause is rebuilt from the audit log after a restart. Message templates are not implemented, so outside the 24-hour window no WhatsApp message is attempted and the audit log records the notice as unavailable.

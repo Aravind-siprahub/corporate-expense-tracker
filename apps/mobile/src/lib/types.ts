@@ -89,7 +89,32 @@ export const ACTION_LABEL: Record<string, string> = {
   'expense.discarded': 'Discarded',
   'expense.deleted': 'Deleted',
   'receipt.attached': 'Receipt attached',
+  'expense.notified': 'Chat notice sent',
+  'expense.notification_not_sent': 'Chat notice not sent',
+  'expense.notification_unavailable': 'Chat notice not attempted',
+  'expense.notification_failed': 'Chat notice not delivered',
 };
+
+/**
+ * One plain line of detail for the chat-notice entries in the history. "Sent" only ever means the provider accepted the
+ * request: delivery is a separate fact, and it is shown as such.
+ */
+export function timelineNote(t: { action: string; after: unknown }): string | null {
+  const a = (t.after ?? {}) as { channel?: string; reason?: string; code?: number | null; title?: string | null };
+  const where = a.channel === 'SLACK' ? 'Slack' : 'WhatsApp';
+  switch (t.action) {
+    case 'expense.notified':
+      return `${where} accepted the message. Delivery is not confirmed.`;
+    case 'expense.notification_not_sent':
+      return a.reason ?? `The ${where} message was not sent.`;
+    case 'expense.notification_unavailable':
+      return a.reason ?? `No ${where} message was attempted.`;
+    case 'expense.notification_failed':
+      return `${where} reported that the message was not delivered${a.code ? ` (code ${a.code}${a.title ? `: ${a.title}` : ''})` : ''}.`;
+    default:
+      return null;
+  }
+}
 
 export interface ReceiptSummary {
   id: string;
@@ -176,6 +201,8 @@ export interface Duplicates {
 }
 
 export interface ExpenseDetail extends ExpenseRow {
+  /** A short readable reference (EXP-XXXXXXXX), the same one WhatsApp messages use. */
+  reference?: string;
   duplicates?: Duplicates;
   canDecide: boolean;
   waitingFor: string | null;

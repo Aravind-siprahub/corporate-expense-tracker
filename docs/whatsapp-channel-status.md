@@ -3,7 +3,7 @@
 Scope: connect WhatsApp as an expense submission channel inside the existing web and mobile apps, reusing the common pipeline.
 Sources: `docs/Corporate-Expense-Tracker-PRD.docx` (short summary, status table says WhatsApp "Not started", now out of date), `docs/Corporate_Expense_Tracker_PRD.md` (FR-WA-1 to FR-WA-9, workflows W3, W4, W6), and the code.
 
-**Headline: the pipeline is built and passes its automated tests. On 2026-12-03 at 06:23 UTC the first REAL WhatsApp message reached it: the phone's "Open WhatsApp" button sent the link message to the Meta test number, Meta delivered a signed webhook (user agent `facebookexternalua`, answered 200), the code was matched, and the number ending 4378 was linked to the Demo Manager account. Replies from the service back to WhatsApp are NOT being delivered: Meta refuses them with error 131005 (access denied).** Everything else below is simulated unless it says "real".
+**Headline: the pipeline is built and passes its automated tests. On 2026-12-03 at 06:23 UTC the first REAL WhatsApp message reached it: the phone's "Open WhatsApp" button sent the link message to the Meta test number, Meta delivered a signed webhook (user agent `facebookexternalua`, answered 200), the code was matched, and the number ending 4378 was linked to the Demo Manager account. Replies from the service back to WhatsApp are NOT being delivered: first Meta refused them (131005, fixed by a System User token), and now Meta accepts them but reports delivery `failed` with 131031 (Business Account locked).** Everything else below is simulated unless it says "real".
 
 ## 1. Existing implementation audit
 
@@ -36,7 +36,7 @@ Sources: `docs/Corporate-Expense-Tracker-PRD.docx` (short summary, status table 
 
 | Item | Reason |
 |---|---|
-| Interactive reply buttons | The adapter sends plain text only, and Meta cannot be exercised until webhooks arrive. Text commands cover the same actions |
+| Verified real interactive buttons | Built and tested against a mocked Meta API (see `whatsapp-interactive-flow.md`); not verified for real because Meta locks outgoing messages (131031) |
 | Approved message templates | Not created in Meta, and the account is blocked for business-started messages (141006, 141010, 131000). Outside the 24-hour window a free-form message is refused, logged, and the email notice is the fallback |
 | Reimbursement notice (FR-WA-6) | Reimbursement tracking is not built |
 | Separate embedded-text extraction for PDFs | Pages are rendered and read as images, which the existing tests cover |
@@ -62,18 +62,20 @@ The employee needs no Meta account and no token. Meta credentials stay in the se
 
 | Suite | Result | Kind |
 |---|---|---|
-| Backend, whole suite (includes 12 new tests) | **412 of 412 pass**, 0 failed, 0 skipped, 0 cancelled (124 suites) | Simulated |
+| Backend, whole suite (includes 12 link-flow and 37 interactive tests) | **454 of 454 pass**, 0 failed, 0 skipped, 0 cancelled (127 suites) | Simulated |
 | New: code in a sentence, company number lookup and cache, link URL, link by prefilled message, reuse, expiry, wrong code, wrong channel, other organisation, disconnect, "details", second pending receipt | 12 of 12 pass | Simulated (signed webhook deliveries and the development simulator) |
 | Web tests | 38 of 38 pass | n/a |
 | Mobile tests | 6 of 6 pass | n/a |
 | Typecheck: backend, web, mobile | 0 errors | n/a |
 | Mobile lint | clean | n/a |
 | Real WhatsApp message received through Meta (link message from a phone) | **1, linked successfully** | **Real** |
-| Real WhatsApp message sent back to the phone | **Refused by Meta, error 131005** (one attempt, not repeated) | Real |
+| Real WhatsApp message sent back to the phone | **Accepted by Meta, then failed: 131031 Business Account locked** (one attempt with the new token, after one refused with 131005; not repeated) | Real |
 | Real receipt photo or PDF through WhatsApp | **Not yet tried** | Real |
 
 Acceptance list (Phase 10), all **simulated**, covered by existing or new tests: linking, receipt image, scanned PDF path, text expense, extraction, confirmation, corrections, cancellation, unreadable receipt, duplicates and webhook retries, unlinked senders, expired codes, blocking rules, manager approval and rejection, finance routing, status updates, organisation isolation, disconnection.
 **Not covered by any test:** real WhatsApp delivery; a real scanned-PDF receipt through the real AI provider; real notifications on WhatsApp.
+
+**Update:** interactive buttons and lists, the 24-hour window, delivery-failure recording and a send breaker were added afterwards. Details, tests and the real-vs-simulated table are in [whatsapp-interactive-flow.md](whatsapp-interactive-flow.md). The integration is **not production-ready** until real two-way interactive messaging is verified.
 
 ## 7. Files changed
 
@@ -93,7 +95,7 @@ Web: `settings/page.tsx`. Mobile: `SettingsScreen.tsx`. Config: `.env.example` (
 | Webhook delivery | **Works for real messages in Development mode:** one real inbound message arrived signed and was accepted. The dashboard Test button itself has still not produced a request |
 | Recipient verification | **Not confirmed** for +91 7418694378 |
 | App published | **No**, and it did not stop this inbound message. Live mode may still be needed for other numbers and for production |
-| Sending replies | **Refused: 131005 "Access denied"** (fbtrace_id `Ac2wzQOPUhc8PTiqxN5vaK1`). The token is valid and lists `whatsapp_business_messaging` and `whatsapp_business_management` on the right account (2466067740860395), and the same token can read the phone number, so the cause is not visible from here |
+| Sending replies | **131005 is fixed:** a System User token (never expires; business_management, whatsapp_business_management, whatsapp_business_messaging) is accepted by the send API. **But delivery fails:** Meta's status webhook for the test message says `failed`, error **131031 "Business Account locked"** (details: "Business account has been locked"), received 2026-12-03 06:38 UTC. Meta's docs tie 131031 to a policy-enforcement lock or data that does not match the account. The account's health check lists 141006 (payment method), 141010 (business not verified) and 131000 (business profile incomplete: Legal Name, Country, Website) |
 | Client certificate option | Not expected to block delivery (Meta presents a certificate and the server may ignore it); not proven |
 
 ## 9. Exact manual steps for you

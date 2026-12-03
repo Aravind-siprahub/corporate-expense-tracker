@@ -98,7 +98,7 @@ export async function runExtractionForReceipt(
   } catch (err) {
     const reason = err instanceof Error ? err.name || 'ExtractionError' : 'UnknownError';
     console.warn(`[ai] extraction failed for receipt=${receipt.id} model=${extractor.modelName} reason=${reason}${err instanceof Error && reason === 'GroqApiError' ? ` (${err.message})` : ''}`);
-    return markFailed(receipt, extractor.modelName, reason === 'ExtractionNotConfigured' ? 'NOT_CONFIGURED' : reason === 'ExtractionBusy' ? 'BUSY' : 'ERROR', actorId, ip, reason);
+    return markFailed(receipt, extractor.modelName, reason === 'ExtractionNotConfigured' ? 'NOT_CONFIGURED' : reason === 'ExtractionBusy' ? 'BUSY' : reason === 'PasswordException' ? 'PASSWORD_PROTECTED' : 'ERROR', actorId, ip, reason);
   }
 }
 

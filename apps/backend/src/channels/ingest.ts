@@ -37,12 +37,15 @@ export async function ingestMessage(msg: NormalizedMessage): Promise<IngestResul
   const hash = hashId(msg.channel, externalId);
 
   const identity = await prisma.channelIdentity.findUnique({ where: { channel_externalId: { channel: msg.channel, externalId } } });
+  // The message's own time (WhatsApp's 24-hour window runs from it), never later than now.
+  const at = msg.sentAt && msg.sentAt.getTime() <= Date.now() ? msg.sentAt : new Date();
 
   const base = {
     channel: msg.channel,
     providerMessageId: msg.providerMessageId,
     externalIdHash: hash,
     externalIdMasked: mask(externalId),
+    createdAt: at,
   };
 
   // ── A person we know: queue it. The worker does the rest. ──
@@ -55,7 +58,8 @@ export async function ingestMessage(msg: NormalizedMessage): Promise<IngestResul
           organizationId: identity.organizationId,
           memberId: identity.memberId,
           text,
-          attachmentRef: (msg.attachment ?? undefined) as unknown as Prisma.InputJsonValue | undefined,
+          // A file, or (for a tap on a button or list row) the id of that button. Only a linked employee's tap is kept.
+          attachmentRef: (msg.attachment ?? (msg.reply ? { reply: msg.reply } : undefined)) as unknown as Prisma.InputJsonValue | undefined,
         },
       });
       return { id: row.id, duplicate: false };
@@ -81,7 +85,7 @@ export async function ingestMessage(msg: NormalizedMessage): Promise<IngestResul
 
   let reply: string | null = null;
   if (text) {
-    const linked = await tryLinkFromMessage(msg.channel, externalId, text);
+    const linked = await tryLinkFromMessage(msg.channel, externalId, text, at);
     if (linked.kind === 'LINKED') reply = LINKED_REPLY;
     else if (linked.kind === 'TAKEN') reply = LINK_TAKEN_REPLY;
   }

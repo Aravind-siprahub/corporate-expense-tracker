@@ -11,6 +11,13 @@ export interface InboundAttachment {
   ref: Record<string, unknown>;
 }
 
+/** A tap on a reply button or a list row. `id` is what WE put on it, so it is checked before anything is done with it. */
+export interface InboundReply {
+  id: string;
+  /** The label the person saw. For display and the audit trail only; never used to decide anything. */
+  title: string | null;
+}
+
 /** What a webhook hands to the pipeline once it has verified the provider's signature. */
 export interface NormalizedMessage {
   channel: MessageChannel;
@@ -20,14 +27,47 @@ export interface NormalizedMessage {
   providerMessageId: string;
   text?: string | null;
   attachment?: InboundAttachment | null;
+  /** Set when the person tapped a button or picked a list row instead of typing. */
+  reply?: InboundReply | null;
+  /** When the person really sent it, if the provider says (WhatsApp does). Otherwise the time we received it is used. */
+  sentAt?: Date | null;
 }
+
+/** A reply button. WhatsApp allows up to 3 per message and 20 characters per title. */
+export interface ReplyButton {
+  id: string;
+  title: string;
+}
+
+/** One row of a list. WhatsApp allows up to 10 rows, 24 characters per title. */
+export interface ListRow {
+  id: string;
+  title: string;
+  description?: string;
+}
+
+/**
+ * Everything the system can say. A channel that cannot show buttons or lists says `fallbackText` instead, which
+ * names the typed commands that do the same thing, so no channel loses a feature.
+ */
+export type OutgoingMessage =
+  | { kind: 'text'; text: string }
+  | { kind: 'buttons'; text: string; buttons: ReplyButton[]; fallbackText: string }
+  | { kind: 'list'; text: string; buttonLabel: string; rows: ListRow[]; fallbackText: string };
 
 export interface ChannelAdapter {
   readonly channel: MessageChannel;
+  /** True when the channel can show reply buttons and lists (WhatsApp). */
+  readonly interactive?: boolean;
   /** Downloads the attachment's bytes. May throw; the pipeline retries and then apologises. */
   fetchAttachment(ref: Record<string, unknown>): Promise<Buffer>;
-  /** Sends a plain-text reply to the sender. */
-  send(externalId: string, text: string): Promise<void>;
+  /**
+   * Sends a plain-text reply to the sender. Returns the provider's id for the message when it has one. An accepted
+   * request is NOT a delivered message: delivery is reported later by the provider.
+   */
+  send(externalId: string, text: string): Promise<string | void>;
+  /** Sends reply buttons or a list. Only channels with `interactive` set implement it. */
+  sendInteractive?(externalId: string, message: Exclude<OutgoingMessage, { kind: 'text' }>): Promise<string | void>;
 }
 
 const adapters = new Map<MessageChannel, ChannelAdapter>();

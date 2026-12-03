@@ -9,8 +9,9 @@ export type Reply =
   | { kind: 'STATUS' }
   | { kind: 'HELP' }
   | { kind: 'SHOW' }
+  | { kind: 'EDIT' }
   | { kind: 'AMOUNT'; amountMinor: number }
-  | { kind: 'CORRECTION'; field: 'amount' | 'merchant' | 'purpose' | 'date' | 'account' | 'paidby'; value: string }
+  | { kind: 'CORRECTION'; field: 'amount' | 'merchant' | 'purpose' | 'date' | 'account' | 'paidby' | 'gst' | 'invoice'; value: string }
   | { kind: 'OTHER' };
 
 const YES = new Set(['yes', 'y', 'ok', 'okay', 'confirm', 'submit', 'done', 'yep', 'yeah', 'sure', 'haan', 'ha', 'han']);
@@ -19,13 +20,17 @@ const HELP = new Set(['help', '?', 'hi', 'hello', 'hey', 'menu']);
 const STATUS = new Set(['status', 'my expenses', 'expenses']);
 const SHOW = new Set(['details', 'show', 'summary', 'repeat', 'again', 'show again']);
 
-const FIELDS: [RegExp, 'amount' | 'merchant' | 'purpose' | 'date' | 'account' | 'paidby'][] = [
+const EDIT = new Set(['edit', 'change', 'update', 'edit details']);
+
+const FIELDS: [RegExp, 'amount' | 'merchant' | 'purpose' | 'date' | 'account' | 'paidby' | 'gst' | 'invoice'][] = [
   [/^(?:amount|total|price|cost)\b/i, 'amount'],
   [/^(?:merchant|shop|vendor|store|name)\b/i, 'merchant'],
   [/^(?:purpose|reason|for)\b/i, 'purpose'],
   [/^date\b/i, 'date'],
   [/^(?:account|category|code)\b/i, 'account'],
   [/^(?:paid\s*by|payment|paid)\b/i, 'paidby'],
+  [/^(?:gst|tax)\b/i, 'gst'],
+  [/^(?:invoice|inv|bill)(?:\s*(?:no|number|#))?\b/i, 'invoice'],
 ];
 
 const AMOUNT_ONLY = /^(?:₹|rs\.?|inr)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(?:rs\.?|rupees?|inr|\/-)?$/i;
@@ -48,6 +53,7 @@ export function parseReply(raw: string): Reply {
   if (STATUS.has(lower)) return { kind: 'STATUS' };
   if (HELP.has(lower)) return { kind: 'HELP' };
   if (SHOW.has(lower)) return { kind: 'SHOW' };
+  if (EDIT.has(lower)) return { kind: 'EDIT' };
 
   const amount = parseAmount(text);
   if (amount !== null) return { kind: 'AMOUNT', amountMinor: amount };

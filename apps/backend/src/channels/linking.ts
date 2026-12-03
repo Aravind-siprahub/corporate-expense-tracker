@@ -49,7 +49,7 @@ export function codeCandidates(text: string): string[] {
 }
 
 /** Does a message from `externalId` that holds a code complete a link? Anything that is not a valid live code is NO_MATCH. */
-export async function tryLinkFromMessage(channel: MessageChannel, externalId: string, text: string): Promise<LinkResult> {
+export async function tryLinkFromMessage(channel: MessageChannel, externalId: string, text: string, at: Date = new Date()): Promise<LinkResult> {
   let row = null;
   for (const code of codeCandidates(text)) {
     row = await prisma.channelLinkCode.findFirst({
@@ -70,7 +70,8 @@ export async function tryLinkFromMessage(channel: MessageChannel, externalId: st
       // The code is spent first, so two people racing with one code cannot both use it.
       const used = await tx.channelLinkCode.updateMany({ where: { id: row.id, usedAt: null }, data: { usedAt: new Date() } });
       if (!used.count) throw new Error('code already used');
-      await tx.channelIdentity.create({ data: { organizationId: row.organizationId, memberId: row.memberId, channel, externalId } });
+      // createdAt is the time of the message that proved they hold this phone: it counts as their last message to us.
+      await tx.channelIdentity.create({ data: { organizationId: row.organizationId, memberId: row.memberId, channel, externalId, createdAt: at } });
       await audit(tx, {
         orgId: row.organizationId,
         actorId: row.memberId,

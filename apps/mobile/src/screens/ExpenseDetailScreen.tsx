@@ -22,6 +22,7 @@ import {
   ACTION_LABEL,
   EDITABLE_STATUSES,
   PAYMENT_LABEL,
+  timelineNote,
   type ExpenseDetail,
 } from '../lib/types';
 import { DuplicateNotice, ReceiptPreview, StatusBadge, ViolationList } from '../CorpWidgets';
@@ -357,6 +358,7 @@ export function ExpenseDetailScreen() {
             label="Source"
             value={e.sourceChannel === 'APP' ? 'App' : e.sourceChannel}
           />
+          {e.reference ? <DetailRow label="Reference" value={e.reference} /> : null}
         </View>
       </Panel>
 
@@ -430,6 +432,7 @@ export function ExpenseDetailScreen() {
               <Text className="text-sm font-medium text-slate-800">
                 {ACTION_LABEL[t.action] ?? t.action}
               </Text>
+              {timelineNote(t) ? <Text className="text-xs text-slate-600">{timelineNote(t)}</Text> : null}
               <Text className="text-xs text-slate-500">
                 {t.actor} ·{' '}
                 {new Date(t.at).toLocaleString('en-IN', {
