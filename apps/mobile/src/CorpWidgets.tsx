@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Image, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Image, Pressable, Text, View } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import { AlertTriangle, Copy, FileText, ShieldAlert, ShieldCheck } from 'lucide-react-native';
-import { API_URL, getAuthToken } from './lib/api';
+import { api, API_URL, getAuthToken } from './lib/api';
 import { inr } from './lib/format';
 import {
   SEVERITY_LABEL,
@@ -178,20 +178,66 @@ const DUPLICATE_REASON: Record<string, string> = {
   SAME_DETAILS: 'the same merchant, amount and date',
 };
 
-/** A warning when this expense may already have been claimed. It informs; the company rules decide whether it blocks. */
-export function DuplicateNotice({ d }: { d?: Duplicates }) {
-  if (!d || (d.items.length === 0 && d.hiddenCount === 0)) return null;
+/**
+ * A warning when this expense may already have been claimed. It informs; the company rules decide whether it blocks.
+ * For your own earlier copy that is still unconfirmed you can delete that copy, or choose "Keep both" to hide the warning.
+ */
+export function DuplicateNotice({ d, onChanged }: { d?: Duplicates; onChanged?: () => void }) {
+  const [hidden, setHidden] = useState<string[]>([]);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  if (!d) return null;
+  const items = d.items.filter((x) => !hidden.includes(x.expenseId));
+  if (items.length === 0 && (d.hiddenCount === 0 || hidden.length > 0)) return null;
+
+  const remove = (id: string) =>
+    Alert.alert('Delete that copy', 'Delete the other, unconfirmed copy of this expense? Its receipt stays saved.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          setBusy(id);
+          setError(null);
+          try {
+            await api('DELETE', `/corp/expenses/${id}`);
+            setHidden((h) => [...h, id]);
+            onChanged?.();
+          } catch (e) {
+            setError(e instanceof Error ? e.message : 'Could not delete it.');
+          } finally {
+            setBusy(null);
+          }
+        },
+      },
+    ]);
+
   return (
     <View className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-3.5">
       <View className="flex-row items-center gap-2">
         <Copy size={16} color={colors.warn} />
         <Text className="text-sm font-semibold text-amber-900">This may already have been claimed</Text>
       </View>
-      {d.items.map((x) => (
-        <Text key={x.expenseId} className="mt-1.5 text-xs text-amber-900">
-          {x.sameSubmitter ? 'You already have' : 'There is already'} an expense with {DUPLICATE_REASON[x.reason]}: {x.merchant}, {inr(x.amountMinor)}, {x.expenseDate}
-        </Text>
+      {items.map((x) => (
+        <View key={x.expenseId} className="mt-1.5">
+          <Text className="text-xs text-amber-900">
+            {x.sameSubmitter ? 'You already have' : 'There is already'} an expense with {DUPLICATE_REASON[x.reason]}: {x.merchant}, {inr(x.amountMinor)}, {x.expenseDate}
+          </Text>
+          {x.sameSubmitter && (
+            <View className="mt-1.5 flex-row gap-2">
+              {x.status === 'NEEDS_CONFIRMATION' && (
+                <Pressable disabled={busy === x.expenseId} onPress={() => remove(x.expenseId)} className="rounded-lg border border-rose-300 bg-white px-3 py-1.5">
+                  <Text className="text-xs font-semibold text-rose-700">{busy === x.expenseId ? 'Deleting…' : 'Delete that copy'}</Text>
+                </Pressable>
+              )}
+              <Pressable onPress={() => setHidden((h) => [...h, x.expenseId])} className="rounded-lg border border-amber-300 bg-white px-3 py-1.5">
+                <Text className="text-xs font-semibold text-amber-900">Keep both</Text>
+              </Pressable>
+            </View>
+          )}
+        </View>
       ))}
+      {error && <Text className="mt-1.5 text-xs text-rose-700">{error}</Text>}
       {d.hiddenCount > 0 && (
         <Text className="mt-1.5 text-xs text-amber-900">
           {d.hiddenCount === 1 ? 'Someone else has' : `${d.hiddenCount} other expenses from colleagues have`} a matching claim. Their details are private.

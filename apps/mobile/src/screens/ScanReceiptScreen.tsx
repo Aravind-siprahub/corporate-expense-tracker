@@ -550,7 +550,7 @@ export function ConfirmExpenseScreen() {
         </View>
       </Panel>
 
-      <DuplicateNotice d={e.duplicates} />
+      <DuplicateNotice d={e.duplicates} onChanged={refresh} />
 
       <Panel title="Company rules" icon={ShieldCheck} tone="teal">
         {e.policyCheck.violations.length === 0 ? (
