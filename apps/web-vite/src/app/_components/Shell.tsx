@@ -20,7 +20,8 @@ const nav: { href: string; label: string; icon: LucideIcon; tone: Tone; roles?: 
   { href: '/settings', label: 'Settings', icon: Settings, tone: 'slate' },
 ];
 
-// Shown only when the server has the development simulator on (development and authorised demos).
+// Developer tool, hidden from normal navigation: shown only when the server has the simulator on AND VITE_SHOW_DEV_TOOLS=true.
+// (The page is still reachable at /test-chat when the simulator is on.)
 const testChatNav = { href: '/test-chat', label: 'Test chat', icon: FlaskConical, tone: 'amber' as Tone } as (typeof nav)[number];
 
 const ICON_COLOR: Record<Tone, string> = {
@@ -165,7 +166,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const active = (href: string) => path === href || path.startsWith(href + '/');
   const { user, organization } = me.data;
   const roleLabel = organization ? ROLE_LABEL[organization.role] : '';
-  const visibleNav = [...nav, ...(simEnabled ? [testChatNav] : [])].filter((n) => !n.roles || (organization && n.roles.includes(organization.role)));
+  const visibleNav = [...nav, ...(simEnabled && import.meta.env.VITE_SHOW_DEV_TOOLS === 'true' ? [testChatNav] : [])].filter((n) => !n.roles || (organization && n.roles.includes(organization.role)));
 
   return (
     <div className="min-h-screen md:flex">

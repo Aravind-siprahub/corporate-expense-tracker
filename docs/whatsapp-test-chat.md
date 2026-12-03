@@ -53,3 +53,7 @@ $env:ENABLE_DEV_SIMULATOR='true'; corepack yarn workspace @repo/backend dev
 **Defects found by this and fixed:** the global 100 KB JSON limit rejected real receipt photos ("That request is too large"); the new table lacked row level security (caught by the existing RLS test); the expense timeline would have described a simulated notice as accepted by WhatsApp.
 
 Not covered: the mobile app has no Test chat screen (web only); the camera button was not exercised on a real phone camera; the manager and finance policy screens were used only as far as the walkthrough above.
+
+## Developer tool only (hidden from normal navigation)
+
+The real WhatsApp app is the intended interface. The Test chat is a developer tool for the time Meta blocks outgoing messages. It is not in employee navigation by default: the web sidebar and the mobile More menu show it only when the server has `ENABLE_DEV_SIMULATOR=true` **and** the client is built with `VITE_SHOW_DEV_TOOLS=true` (web) or `EXPO_PUBLIC_SHOW_DEV_TOOLS=true` (mobile). The web page also stays reachable at `/test-chat` while the simulator is on.

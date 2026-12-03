@@ -65,7 +65,7 @@ const items: {
   { route: 'Settings', label: 'Settings', icon: Settings, tone: 'slate' },
 ];
 
-// Shown only when the server has the development simulator on (development and authorised demos).
+// Developer tool, hidden from normal navigation: shown only when the server has the simulator on AND EXPO_PUBLIC_SHOW_DEV_TOOLS=true.
 const testChatItem: (typeof items)[number] = { route: 'TestChat', label: 'Test chat (simulated WhatsApp)', icon: FlaskConical, tone: 'amber' };
 
 export function MoreScreen() {
@@ -81,7 +81,7 @@ export function MoreScreen() {
     retry: false,
     staleTime: 5 * 60_000,
   });
-  const visibleItems = [...items, ...(sim.data?.enabled === true ? [testChatItem] : [])].filter(
+  const visibleItems = [...items, ...(sim.data?.enabled === true && process.env.EXPO_PUBLIC_SHOW_DEV_TOOLS === 'true' ? [testChatItem] : [])].filter(
     (item) => !item.roles || (org && item.roles.includes(org.role)),
   );
 
