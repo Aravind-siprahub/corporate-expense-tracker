@@ -6,6 +6,55 @@ Meta changes its console menus often, so if a name below differs on screen, sear
 documentation for the same item. Never paste real values into this repository, into chat, or into screenshots. They go in the
 backend `.env` only (it is git-ignored).
 
+## Verified status (checked 2026-12-03)
+
+What was actually tested, and how. "Simulated" means a signed request made by hand or by the test suite, not a real WhatsApp message.
+
+| Check | Result | How |
+|---|---|---|
+| Backend answers on port 3001 | Yes | Local requests |
+| `GET /webhooks/whatsapp` with the right token returns the challenge (200); a wrong token returns 403 | Yes, locally and through the ngrok address | Real requests |
+| Unsigned or wrongly signed `POST` is refused (401) | Yes | Real requests |
+| A correctly signed `POST` is accepted (200), a replay of the same message id is accepted but stored once, a stranger keeps no text | Yes | **Simulated** (signed with the app secret, fake number) |
+| Linking with a one-time code, expiry, one person per number, cross-organisation isolation, receipts, policy, approvals | Covered by the backend test suite | **Simulated** (in-process) |
+| Sending a template to a real phone | Accepted by Meta on 2026-12-02 (`hello_world`, test number); **delivery to the phone was not confirmed** | Real |
+| Meta access token | **Expired 2026-12-02 05:00 PST (Graph error 190, subcode 463).** Nothing that calls Meta works until a new one is set | Real |
+| Webhook subscription in Meta (callback URL, `messages` field) | **Not verified.** Reading it with the app secret returned "API access blocked" (code 200, subcode 5258005), and the user token is expired | Real |
+| New token (2026-12-03) | Valid, right permissions and account, but a **temporary token that expires 2026-12-03 07:00 UTC** | Real |
+| Sender number (Meta test number +1 555-191-7713) | CONNECTED, code verified, quality GREEN, limit 250/day | Real (Graph API) |
+| Meta account health | **`can_send_message: BLOCKED`** for business-started messages. WABA: 141006 payment method error. Business: 141010 not business-verified, 131000 profile missing Legal Name, Country, Website. App: available | Real (Graph API `health_status`) |
+| App secret in `.env` | Restored after the token change; Meta accepts it (checked 2026-12-03). Without it every real webhook gets 503 | Real |
+| WhatsApp account has the app subscribed | Yes (`subscribed_apps` lists "Corporate Expense Tracker") | Real |
+| Callback URL registered in Meta | Yes: `https://reemerge-stony-skating.ngrok-free.dev/webhooks/whatsapp`, active, `messages` subscribed (webhook version v27.0; the backend sends with v25.0, and both versions answer) | Real (read back from Meta) |
+| Meta dashboard "Test" event reaching the backend | **Not received.** The ngrok agent log, which records every connection, shows no connection from anyone but this machine. So either Test was not clicked, or Meta could not connect | Real |
+| Client certificate (mutual TLS) option | Not expected to block delivery: Meta presents a certificate and the server may ignore it. Our backend does not check it and relies on the signature check instead. Not proven, because no Meta connection has been seen | Meta docs, not tested |
+| Real WhatsApp round trip (phone sends, backend replies) | **Not done** | n/a |
+
+### Meta error codes seen earlier
+
+Check each against the live API response before acting. Meaning per Meta's error-code reference:
+
+| Code | Meaning | What to do |
+|---|---|---|
+| 190 | Access token invalid or expired | Make a new token (Step 4). Current state of the token in `.env` |
+| 131031 | WhatsApp Business Account locked or restricted | See Business Settings, Security Centre, and the account's quality and status. Do not keep resending |
+| 131047 | More than 24 hours since the person last wrote | Send an approved template instead |
+| 131000 | Generic failure. In the account health check it means the business profile lacks Legal Name, Country or Website | Fill them in Meta Business Suite, Settings, Business info |
+| 141006 | Payment method error on the WhatsApp account. Blocks business-started conversations | Add a payment method (Meta Business, WhatsApp accounts, Payment settings). Needs your approval and budget owner |
+| 141010 | The business has not passed business verification | Business Settings, Security Centre, Start verification |
+
+These three are confirmed as currently active by `GET /<waba-id>?fields=health_status` (2026-12-03). Re-run it to see the current state:
+`curl -H "Authorization: Bearer $TOKEN" "https://graph.facebook.com/v25.0/<waba-id>?fields=health_status"`
+
+### Local development recipe (works today)
+
+1. Start the backend: `corepack yarn workspace @repo/backend dev` (port 3001 from `.env`).
+2. Start the tunnel: `ngrok http 3001`. The ngrok authtoken is already configured on this machine.
+3. Check: `https://<ngrok-address>/webhooks/whatsapp` opened in a browser shows `{"message":"Verification failed"}`.
+4. In Meta, WhatsApp, Configuration, Webhook, Edit: callback URL `https://<ngrok-address>/webhooks/whatsapp`, verify token from `.env`, **Verify and save**, then subscribe to **messages**.
+5. A free ngrok address changes on every restart, so repeat step 4 each time, or reserve a domain.
+6. On a USB-connected phone running the mobile app, forward the API port with `adb reverse tcp:3001 tcp:3001`.
+
 ## What you need at the end
 
 | Variable in `.env` | What it is | Where it comes from |

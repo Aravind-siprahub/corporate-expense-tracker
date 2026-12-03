@@ -38,6 +38,9 @@ export const router = createBrowserRouter([
       { path: 'forgot', ...page(() => import('./app/forgot/page')) },
       { path: 'reset', ...page(() => import('./app/reset/page')) },
       { path: 'join', ...page(() => import('./app/join/page')) },
+      // Public legal pages (Meta's app settings need both addresses to open without a login).
+      { path: 'privacy', ...page(() => import('./app/privacy/page')) },
+      { path: 'data-deletion', ...page(() => import('./app/data-deletion/page')) },
 
       // Logged-in screens
       {

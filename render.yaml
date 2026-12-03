@@ -50,6 +50,22 @@ services:
       # Receipt files are sealed with this key before they are stored. Without it they would be stored unencrypted.
       - key: RECEIPT_ENCRYPTION_KEY # 32 random bytes, base64 (see DEPLOY.md). Back it up.
         sync: false
+      # Where receipt files live. Render's disk is wiped on every deploy and restart, so "local" would lose receipts:
+      # use a private S3-compatible bucket (for example Cloudflare R2). All five S3_* values are needed.
+      - key: STORAGE_DRIVER
+        value: s3
+      - key: S3_ENDPOINT
+        sync: false
+      - key: S3_REGION
+        sync: false
+      - key: S3_BUCKET
+        sync: false
+      - key: S3_ACCESS_KEY_ID
+        sync: false
+      - key: S3_SECRET_ACCESS_KEY
+        sync: false
+      - key: WHATSAPP_GRAPH_VERSION # optional, for example v25.0
+        sync: false
       - key: AI_PROVIDER # groq or claude
         sync: false
       - key: GROQ_API_KEY # receipt reading (when AI_PROVIDER=groq)

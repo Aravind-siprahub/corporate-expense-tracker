@@ -18,6 +18,17 @@ export default defineConfig(({ mode }) => {
     }
   }
 
+  // A hosted (Vercel) build must never go live guessing the API address or showing placeholder text on the public
+  // privacy and data-deletion pages. Vercel sets VERCEL=1 during its builds; local builds are not affected.
+  if (mode === 'production' && process.env.VERCEL) {
+    const env = loadEnv(mode, process.cwd(), '');
+    const missing = ['VITE_API_URL', 'VITE_LEGAL_COMPANY_NAME', 'VITE_LEGAL_CONTACT_EMAIL'].filter((k) => !env[k]?.trim());
+    if (missing.length) {
+      throw new Error(`Set these in the Vercel project's Environment Variables before deploying: ${missing.join(', ')}`);
+    }
+    if (!/^https:\/\//.test(env.VITE_API_URL.trim())) throw new Error('VITE_API_URL must start with https:// for a hosted build');
+  }
+
   return {
     plugins: [react()],
     resolve: {
