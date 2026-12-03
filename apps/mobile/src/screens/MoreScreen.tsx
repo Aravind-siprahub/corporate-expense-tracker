@@ -1,10 +1,13 @@
 import { Pressable, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
+import { useQuery } from '@tanstack/react-query';
+import { api } from '../lib/api';
 import {
   BookOpen,
   Camera,
   CheckSquare,
   ChevronRight,
+  FlaskConical,
   LogOut,
   Settings,
   ShieldCheck,
@@ -62,13 +65,23 @@ const items: {
   { route: 'Settings', label: 'Settings', icon: Settings, tone: 'slate' },
 ];
 
+// Shown only when the server has the development simulator on (development and authorised demos).
+const testChatItem: (typeof items)[number] = { route: 'TestChat', label: 'Test chat (simulated WhatsApp)', icon: FlaskConical, tone: 'amber' };
+
 export function MoreScreen() {
   const nav = useNavigation<any>();
   const me = useMe();
   const { signOut } = useSession();
   const name = me.data?.user.name ?? '';
   const org = me.data?.organization;
-  const visibleItems = items.filter(
+  const sim = useQuery({
+    queryKey: ['sim-status'],
+    queryFn: () => api<{ enabled: boolean }>('GET', '/corp/simulator/status'),
+    enabled: Boolean(org),
+    retry: false,
+    staleTime: 5 * 60_000,
+  });
+  const visibleItems = [...items, ...(sim.data?.enabled === true ? [testChatItem] : [])].filter(
     (item) => !item.roles || (org && item.roles.includes(org.role)),
   );
 

@@ -40,6 +40,7 @@ import { AccountsScreen } from './screens/AccountsScreen';
 import { PeopleScreen } from './screens/PeopleScreen';
 import { MoreScreen } from './screens/MoreScreen';
 import { SettingsScreen } from './screens/SettingsScreen';
+import { TestChatScreen } from './screens/TestChatScreen';
 
 const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator();
@@ -230,6 +231,12 @@ function Main() {
           name="Settings"
           component={SettingsScreen}
           options={{ title: 'Settings' }}
+        />
+        {/* Development and authorised demos only: the More menu shows it only when the server has the simulator on. */}
+        <Stack.Screen
+          name="TestChat"
+          component={TestChatScreen}
+          options={{ title: 'Test chat' }}
         />
       </Stack.Navigator>
     </NavigationContainer>

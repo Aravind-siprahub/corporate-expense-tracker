@@ -137,8 +137,12 @@ export default function TestChatPage() {
   const label = chat.data?.label ?? status.data?.label ?? '';
   const messages = chat.data?.messages ?? [];
   // The nth file the person sent gets the nth preview, so a picture stays visible after the answer arrives.
-  let fileIndex = 0;
-  const previewFor = (m: ChatMessage) => (m.kind === 'file' && m.direction === 'IN' ? previews.current[fileIndex++] : undefined);
+  // Matched from the end: files sent before this session (after a reload) have no preview and must not take a newer one.
+  const sentFiles = messages.filter((m) => m.kind === 'file' && m.direction === 'IN');
+  const previewFor = (m: ChatMessage) => {
+    const i = sentFiles.indexOf(m);
+    return i < 0 ? undefined : previews.current[i - (sentFiles.length - previews.current.length)];
+  };
 
   return (
     <div className="mx-auto flex h-[calc(100dvh-9rem)] max-w-2xl flex-col md:h-[calc(100dvh-3rem)]">
