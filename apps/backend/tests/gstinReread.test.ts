@@ -16,7 +16,7 @@ const FIELDS = {
   currency: 'INR',
   supplierGstin: MISREAD,
   invoiceNumber: 'RRL/CHN/0948732',
-  paymentMethod: 'UPI',
+  paymentMethod: 'UPI' as const,
   taxCgstMinor: null,
   taxSgstMinor: null,
   taxIgstMinor: null,

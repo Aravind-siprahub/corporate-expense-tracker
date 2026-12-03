@@ -42,8 +42,9 @@ export interface Ctx {
 }
 
 export async function startApp(): Promise<Ctx> {
-  const { app } = await import('../src/index');
-  const prisma = (await import('@repo/db')).default;
+  const { app } = await import('../src/index.js');
+  // The db package's types describe `.default` as the module itself; at runtime it is the Prisma client (Ctx.prisma is `any` too).
+  const prisma = ((await import('@repo/db')) as any).default as Ctx['prisma'];
   const server: Server = await new Promise((resolve) => {
     const s = app.listen(0, () => resolve(s));
   });
