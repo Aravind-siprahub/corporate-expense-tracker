@@ -6,10 +6,11 @@ import { audit } from '../audit';
 import { slackConfigured } from './slack';
 import { whatsappConfigured } from './whatsapp';
 import { mask } from './linking';
-import { getAdapter, type ChannelAdapter, type MessageChannel, type OutgoingMessage } from './types';
+import { getAdapter, simulatorEnabled, type ChannelAdapter, type MessageChannel, type OutgoingMessage } from './types';
+import './console';
 
 export interface NotifyTarget {
-  channel: Extract<MessageChannel, 'WHATSAPP' | 'SLACK'>;
+  channel: Extract<MessageChannel, 'WHATSAPP' | 'SLACK' | 'CONSOLE'>;
   adapter: ChannelAdapter;
   /** True when this channel has everything it needs to send. Without it the channel is skipped silently. */
   ready: () => boolean;
@@ -30,6 +31,14 @@ const TARGETS: NotifyTarget[] = [
       return getAdapter('SLACK');
     },
     ready: () => slackConfigured() && Boolean(process.env.SLACK_BOT_TOKEN?.trim()),
+  },
+  // The in-app TEST chat (development and authorised demos only). Messages go to the on-screen transcript, never to WhatsApp.
+  {
+    channel: 'CONSOLE',
+    get adapter() {
+      return getAdapter('CONSOLE');
+    },
+    ready: () => simulatorEnabled(),
   },
 ];
 
@@ -98,11 +107,14 @@ export async function notifyExpense(
             message.kind !== 'text' && t.adapter.interactive && t.adapter.sendInteractive
               ? await t.adapter.sendInteractive(id.externalId, message)
               : await t.adapter.send(id.externalId, message.kind === 'text' ? message.text : message.fallbackText);
+          const simulated = t.channel === 'CONSOLE';
           await record(orgId, expenseId, 'expense.notified', {
             channel: t.channel,
             masked,
-            outcome: 'accepted_by_provider',
-            note: 'Accepted by the provider. Delivery is not confirmed unless the provider reports it.',
+            outcome: simulated ? 'simulated_test_message' : 'accepted_by_provider',
+            note: simulated
+              ? 'Simulated test message shown in the app test chat. It was NOT sent through WhatsApp.'
+              : 'Accepted by the provider. Delivery is not confirmed unless the provider reports it.',
             providerMessageId: providerMessageId ?? null,
           });
         } catch (e) {

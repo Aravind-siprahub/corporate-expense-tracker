@@ -58,6 +58,8 @@ export const router = createBrowserRouter([
           { path: 'accounts', ...page(() => import('./app/(app)/accounts/page')) },
           { path: 'employees', ...page(() => import('./app/(app)/employees/page')) },
           { path: 'settings', ...page(() => import('./app/(app)/settings/page')) },
+          // Development and authorised demos only: the page itself says so when the server has the simulator off.
+          { path: 'test-chat', ...page(() => import('./app/(app)/test-chat/page')) },
         ],
       },
 

@@ -10,6 +10,7 @@ import type { Prisma } from '@repo/db';
 import { HttpError } from '../lib';
 import { getAdapter, type MessageChannel, type OutgoingMessage } from '../channels/types';
 import { expenseLink } from '../channels/appLink';
+import { isTestChatMessage } from '../channels/console';
 import { findDuplicates } from '../duplicates';
 import {
   createFromReceipt,
@@ -92,7 +93,8 @@ export async function processMessage(id: string): Promise<string[]> {
   const replies: string[] = [];
   const pending: OutgoingMessage[] = [];
   const adapter = getAdapter(msg.channel);
-  const interactive = Boolean(adapter.interactive && adapter.sendInteractive);
+  // The console simulator shows buttons only for messages from the in-app test chat; the older text simulator stays plain text.
+  const interactive = Boolean(adapter.interactive && adapter.sendInteractive && (msg.channel !== 'CONSOLE' || isTestChatMessage(msg.providerMessageId)));
 
   const member = msg.memberId
     ? await prisma.orgMember.findFirst({

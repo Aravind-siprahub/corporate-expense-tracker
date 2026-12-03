@@ -127,7 +127,9 @@ export const ACTION_LABEL: Record<string, string> = {
  */
 export function timelineNote(t: { action: string; after: unknown }): string | null {
   const a = (t.after ?? {}) as { channel?: string; reason?: string; code?: number | null; title?: string | null };
-  const where = a.channel === 'SLACK' ? 'Slack' : 'WhatsApp';
+  // A message from the in-app test chat was simulated: it must never read as a WhatsApp message.
+  if (a.channel === 'CONSOLE' && t.action === 'expense.notified') return 'Simulated test message in the app test chat. It was not sent through WhatsApp.';
+  const where = a.channel === 'SLACK' ? 'Slack' : a.channel === 'CONSOLE' ? 'The test chat' : 'WhatsApp';
   switch (t.action) {
     case 'expense.notified':
       return `${where} accepted the message. Delivery is not confirmed.`;

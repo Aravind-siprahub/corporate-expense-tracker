@@ -77,6 +77,8 @@ Acceptance list (Phase 10), all **simulated**, covered by existing or new tests:
 
 **Update:** interactive buttons and lists, the 24-hour window, delivery-failure recording and a send breaker were added afterwards. Details, tests and the real-vs-simulated table are in [whatsapp-interactive-flow.md](whatsapp-interactive-flow.md). The integration is **not production-ready** until real two-way interactive messaging is verified.
 
+While Meta blocks outgoing messages, the whole flow can be exercised with dummy data in the in-app **Test chat** (simulated messages, same pipeline): see [whatsapp-test-chat.md](whatsapp-test-chat.md). Its messages are never reported as WhatsApp delivery. Skipped on purpose until approved: Meta business verification, business profile, payment method, account unlock, app publishing, production deployment, paid hosting, approved message templates.
+
 ## 7. Files changed
 
 Backend: `channels/whatsappNumber.ts` (new), `channels/linking.ts`, `routes/corp/channels.ts`, `pipeline/replyParser.ts`, `pipeline/format.ts`, `pipeline/process.ts`, `tests/whatsappLinkFlow.test.ts` (new).
