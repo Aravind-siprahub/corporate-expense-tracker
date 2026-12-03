@@ -2,6 +2,7 @@
 
 Status: **the WhatsApp webhook and adapter are built** (`apps/backend/src/channels/whatsapp.ts`, `routes/whatsappWebhook.ts`).
 Follow Steps 7 and 8 to connect Meta to your running backend. The webhook path is `/webhooks/whatsapp`.
+The employee-facing "Connect WhatsApp" flow, the audit of what is built and missing, and the PRD checklist are in `docs/whatsapp-channel-status.md`.
 Meta changes its console menus often, so if a name below differs on screen, search Meta's current "WhatsApp Cloud API: Get started"
 documentation for the same item. Never paste real values into this repository, into chat, or into screenshots. They go in the
 backend `.env` only (it is git-ignored).
@@ -26,6 +27,7 @@ What was actually tested, and how. "Simulated" means a signed request made by ha
 | App secret in `.env` | Restored after the token change; Meta accepts it (checked 2026-12-03). Without it every real webhook gets 503 | Real |
 | WhatsApp account has the app subscribed | Yes (`subscribed_apps` lists "Corporate Expense Tracker") | Real |
 | Callback URL registered in Meta | Yes: `https://reemerge-stony-skating.ngrok-free.dev/webhooks/whatsapp`, active, `messages` subscribed (webhook version v27.0; the backend sends with v25.0, and both versions answer) | Real (read back from Meta) |
+| **First real inbound WhatsApp message** (2026-12-03 06:23 UTC) | **Arrived, signed, accepted (200); the code linked a phone to Demo Manager.** Replies back to WhatsApp are refused by Meta with 131005 (access denied), so the employee does not see the "Linked" reply or any confirmation text yet | **Real** |
 | Meta dashboard "Test" event reaching the backend | **Not received.** The ngrok agent log, which records every connection, shows no connection from anyone but this machine. So either Test was not clicked, or Meta could not connect | Real |
 | Client certificate (mutual TLS) option | Not expected to block delivery: Meta presents a certificate and the server may ignore it. Our backend does not check it and relies on the signature check instead. Not proven, because no Meta connection has been seen | Meta docs, not tested |
 | Real WhatsApp round trip (phone sends, backend replies) | **Not done** | n/a |

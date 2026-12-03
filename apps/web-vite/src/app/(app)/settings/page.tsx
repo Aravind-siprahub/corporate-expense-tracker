@@ -92,7 +92,7 @@ function RetentionPanel() {
   );
 }
 
-type ChatChannel = 'WHATSAPP' | 'SLACK' | 'EMAIL';
+type ChatChannel = 'SLACK' | 'EMAIL';
 interface LinkedChannel {
   id: string;
   channel: string;
@@ -100,21 +100,157 @@ interface LinkedChannel {
   account: string;
   verifiedAt: string | null;
 }
+interface IssuedCode {
+  code: string;
+  expiresAt: string;
+  /** Present for WhatsApp: the company number and a link that opens WhatsApp with the message already typed. */
+  whatsapp?: { number: string | null; url: string | null; message: string };
+}
 
 const CHANNELS: { key: ChatChannel; label: string; how: string }[] = [
-  { key: 'WHATSAPP', label: 'WhatsApp', how: 'Send the code as a WhatsApp message to the company number from the phone you want to link.' },
   { key: 'SLACK', label: 'Slack', how: 'Send the code as a direct message to the Expense Tracker app in Slack.' },
   { key: 'EMAIL', label: 'Email', how: 'Email the code (as the subject or the first line) to the company expenses mailbox from the address you want to link.' },
 ];
-const channelLabel = (c: string) => CHANNELS.find((x) => x.key === c)?.label ?? c;
+const channelLabel = (c: string) => (c === 'WHATSAPP' ? 'WhatsApp' : (CHANNELS.find((x) => x.key === c)?.label ?? c));
+const fmtTime = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
-/** Link a WhatsApp number, Slack account or email address, so receipts and expenses can be sent from chat. */
+/**
+ * WhatsApp: connected or not, connect with a one-time code, open WhatsApp with the message already typed, disconnect.
+ * The employee needs no Meta account and no token: the server holds those and only shows the company number.
+ */
+function WhatsAppCard() {
+  const qc = useQueryClient();
+  const [issued, setIssued] = useState<IssuedCode | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+  const expired = issued ? new Date(issued.expiresAt).getTime() <= now : false;
+
+  // While a code is waiting to be used, look every few seconds so the screen turns to "Connected" by itself.
+  const channels = useQuery({
+    queryKey: ['channels'],
+    queryFn: () => api<LinkedChannel[]>('GET', '/corp/channels'),
+    refetchInterval: (q) => (issued && !expired && !q.state.data?.some((c) => c.channel === 'WHATSAPP') ? 3000 : false),
+  });
+  const wa = channels.data?.find((c) => c.channel === 'WHATSAPP');
+  // A code was issued here and the number is now linked: the link just happened.
+  const justConnected = Boolean(wa && issued);
+
+  useEffect(() => {
+    if (!issued) return;
+    const id = setInterval(() => setNow(Date.now()), 5000);
+    return () => clearInterval(id);
+  }, [issued]);
+
+  const connect = useMutation({
+    mutationFn: () => api<IssuedCode>('POST', '/corp/channels/link-code', { channel: 'WHATSAPP' }),
+    onSuccess: (r) => {
+      setIssued(r);
+      setCopied(false);
+      setNow(Date.now());
+    },
+  });
+  const disconnect = useMutation({
+    mutationFn: (id: string) => api('DELETE', `/corp/channels/${id}`),
+    onSuccess: () => {
+      setIssued(null);
+      qc.invalidateQueries({ queryKey: ['channels'] });
+    },
+  });
+
+  const copy = async () => {
+    if (!issued) return;
+    try {
+      await navigator.clipboard.writeText(issued.code);
+      setCopied(true);
+    } catch {
+      /* the code is on screen; the person can type it */
+    }
+  };
+
+  return (
+    <div className="mb-5 rounded-2xl border border-slate-200 p-4" aria-label="WhatsApp connection">
+      <div className="flex items-center justify-between gap-3">
+        <p className="text-sm font-semibold text-slate-900">WhatsApp</p>
+        <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${wa ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>
+          {channels.isLoading ? 'Checking…' : wa ? 'Connected' : 'Not connected'}
+        </span>
+      </div>
+      <Notice error={connect.error ?? disconnect.error ?? channels.error} />
+      {justConnected && wa && <Notice tone="success">WhatsApp is connected. Send a receipt photo or describe an expense in WhatsApp to try it.</Notice>}
+
+      {wa ? (
+        <div className="mt-3 flex items-center justify-between gap-3">
+          <p className="text-sm text-slate-600">
+            Connected number: <span className="font-mono font-medium text-slate-800">{wa.account}</span>
+          </p>
+          <button
+            type="button"
+            className={btnGhost}
+            disabled={disconnect.isPending}
+            onClick={() => {
+              if (window.confirm(`Disconnect WhatsApp ${wa.account}? Messages from it will stop being accepted. You can connect it again later.`)) disconnect.mutate(wa.id);
+            }}
+          >
+            <Trash2 size={16} /> {disconnect.isPending ? 'Disconnecting…' : 'Disconnect WhatsApp'}
+          </button>
+        </div>
+      ) : (
+        <div className="mt-3">
+          <p className="text-xs text-slate-500">
+            Send receipt photos, PDFs or a short description of an expense to the company WhatsApp number. Nothing is submitted until you confirm it.
+          </p>
+          {!issued || expired ? (
+            <div className="mt-3">
+              {issued && expired && <Notice tone="warn">That code expired. Get a new one and send it within 15 minutes.</Notice>}
+              <button type="button" className={btn} disabled={connect.isPending} onClick={() => connect.mutate()}>
+                <MessageSquare size={16} /> {connect.isPending ? 'Creating code…' : 'Connect WhatsApp'}
+              </button>
+            </div>
+          ) : (
+            <div className="mt-3 rounded-xl border border-teal-200 bg-teal-50 p-4">
+              <div className="flex items-center justify-between gap-3">
+                <p className="font-mono text-2xl font-semibold tracking-widest text-teal-800" aria-label="Your one-time code">
+                  {issued.code}
+                </p>
+                <button type="button" className={btnGhost} onClick={copy}>
+                  {copied ? <Check size={16} /> : <Copy size={16} />} {copied ? 'Copied' : 'Copy'}
+                </button>
+              </div>
+              <ol className="mt-3 list-decimal space-y-1 pl-5 text-xs text-slate-700">
+                {issued.whatsapp?.url ? (
+                  <>
+                    <li>Open WhatsApp with the button below. Your code is already typed in the message.</li>
+                    <li>Press Send, from the phone number you want to connect.</li>
+                  </>
+                ) : (
+                  <li>
+                    Send this code in a WhatsApp message{issued.whatsapp?.number ? ` to ${issued.whatsapp.number}` : ' to the company WhatsApp number'}, from the phone number you want to connect.
+                  </li>
+                )}
+                <li>Wait for the reply saying it is linked. This screen updates by itself.</li>
+              </ol>
+              {issued.whatsapp?.url && (
+                <a href={issued.whatsapp.url} target="_blank" rel="noopener noreferrer" className={`${btn} mt-3 inline-flex`}>
+                  <MessageSquare size={16} /> Open WhatsApp{issued.whatsapp.number ? ` (${issued.whatsapp.number})` : ''}
+                </a>
+              )}
+              <p className="mt-3 text-xs text-slate-500">The code works once and expires at {fmtTime(issued.expiresAt)} (15 minutes).</p>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Link a Slack account or email address, so receipts and expenses can be sent from there too. WhatsApp has its own card above. */
 function ChannelsPanel() {
   const qc = useQueryClient();
-  const [selected, setSelected] = useState<ChatChannel>('WHATSAPP');
+  const [selected, setSelected] = useState<ChatChannel>('SLACK');
   const [issued, setIssued] = useState<{ channel: ChatChannel; code: string; expiresAt: string } | null>(null);
   const [copied, setCopied] = useState(false);
   const linked = useQuery({ queryKey: ['channels'], queryFn: () => api<LinkedChannel[]>('GET', '/corp/channels') });
+  const others = linked.data?.filter((c) => c.channel !== 'WHATSAPP');
 
   const makeCode = useMutation({
     mutationFn: (channel: ChatChannel) => api<{ code: string; expiresAt: string }>('POST', '/corp/channels/link-code', { channel }),
@@ -141,15 +277,14 @@ function ChannelsPanel() {
 
   return (
     <Panel title="Connected messaging channels" icon={MessageSquare} tone="teal">
-      <Notice error={makeCode.error ?? unlink.error ?? linked.error} />
       <p className="mb-3 text-xs text-slate-500">
-        Link your WhatsApp number, Slack account or email address to submit receipt photos and expenses from chat. Nothing is submitted until you confirm it.
+        Connect WhatsApp, Slack or email to submit receipt photos and expenses from chat. Nothing is submitted until you confirm it.
       </p>
+      <WhatsAppCard />
 
+      <Notice error={makeCode.error ?? unlink.error} />
       <div className="mb-4 space-y-2">
-        {linked.isLoading && <p className="text-sm text-slate-500">Loading…</p>}
-        {linked.data?.length === 0 && <p className="text-sm text-slate-500">No accounts linked yet.</p>}
-        {linked.data?.map((l) => (
+        {others?.map((l) => (
           <div key={l.id} className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2">
             <div>
               <p className="text-sm font-medium text-slate-800">{channelLabel(l.channel)}</p>
@@ -170,7 +305,7 @@ function ChannelsPanel() {
         ))}
       </div>
 
-      <Label>Link a new account</Label>
+      <Label>Link Slack or email</Label>
       <div className="mb-3 flex flex-wrap gap-2" role="radiogroup" aria-label="Channel">
         {CHANNELS.map((c) => (
           <button
@@ -201,7 +336,7 @@ function ChannelsPanel() {
             </button>
           </div>
           <p className="mt-2 text-xs text-slate-600">
-            {current.how} It works once and expires at {new Date(issued.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} (15 minutes). Then refresh this page to see the linked account.
+            {current.how} It works once and expires at {fmtTime(issued.expiresAt)} (15 minutes). Then refresh this page to see the linked account.
           </p>
         </div>
       )}

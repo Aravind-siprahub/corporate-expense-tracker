@@ -29,13 +29,34 @@ export type LinkResult =
   | { kind: 'TAKEN' } // this identity already belongs to someone else
   | { kind: 'NO_MATCH' };
 
-/** Does a code-shaped message from `externalId` complete a link? Anything that is not a valid live code is NO_MATCH. */
+/**
+ * Codes a message could hold. A message that is only a code ("ABCD-2345") is one candidate. The "Open WhatsApp" button
+ * types a sentence that ends in the code ("Link my Expense Tracker account: ABCD-2345"), so code-shaped words inside a
+ * longer message are candidates too. A candidate only counts if it matches a live, unused code, so extra candidates
+ * cannot link anything on their own. At most 3 are tried, which keeps guessing no cheaper than before.
+ */
+export function codeCandidates(text: string): string[] {
+  const out: string[] = [];
+  const whole = normalizeCode(text);
+  if (/^[A-Z2-9]{8}$/.test(whole)) out.push(whole);
+  const upper = text.toUpperCase();
+  for (const m of upper.matchAll(/(?<![A-Z0-9])([A-HJ-NP-Z2-9]{4})[\s-]?([A-HJ-NP-Z2-9]{4})(?![A-Z0-9])/g)) {
+    const c = m[1] + m[2];
+    if (!out.includes(c)) out.push(c);
+    if (out.length >= 3) break;
+  }
+  return out.slice(0, 3);
+}
+
+/** Does a message from `externalId` that holds a code complete a link? Anything that is not a valid live code is NO_MATCH. */
 export async function tryLinkFromMessage(channel: MessageChannel, externalId: string, text: string): Promise<LinkResult> {
-  const code = normalizeCode(text);
-  if (!/^[A-Z2-9]{8}$/.test(code)) return { kind: 'NO_MATCH' };
-  const row = await prisma.channelLinkCode.findFirst({
-    where: { codeHash: hashCode(code), channel, usedAt: null, expiresAt: { gt: new Date() } },
-  });
+  let row = null;
+  for (const code of codeCandidates(text)) {
+    row = await prisma.channelLinkCode.findFirst({
+      where: { codeHash: hashCode(code), channel, usedAt: null, expiresAt: { gt: new Date() } },
+    });
+    if (row) break;
+  }
   if (!row) return { kind: 'NO_MATCH' };
 
   const taken = await prisma.channelIdentity.findUnique({ where: { channel_externalId: { channel, externalId } } });

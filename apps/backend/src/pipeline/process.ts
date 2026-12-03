@@ -24,10 +24,12 @@ import {
 import { runExtractionForReceipt, storeReceipt } from '../receiptService';
 import { getExtractor } from '../ai/extractor';
 import { checkExpense } from '../policyService';
+import { inr } from '../policyEngine';
 import { audit } from '../audit';
 import { parseAmount, parseDateInput, parsePaymentMethod, parseReply } from './replyParser';
 import {
   COULD_NOT_READ,
+  EARLIER_DRAFT_WAITING,
   HELP_TEXT,
   NOTHING_WAITING,
   UNSUPPORTED_FILE,
@@ -211,6 +213,11 @@ async function handleReceipt(ctx: Ctx, attachment: { filename?: string; ref: Rec
     return void ctx.say(COULD_NOT_READ);
   }
   const expense = await createFromReceipt(ctx.actor, { receiptId: receipt.id }, { channel: ctx.channel, messageId: ctx.providerMessageId });
+  // A new receipt while an earlier one is still unconfirmed: the chat now follows the new one, so say what happens to the old one.
+  if (state?.kind === 'AWAITING_CONFIRMATION' && state.expenseId && state.expenseId !== expense.id) {
+    const earlier = await loadOwned(ctx, state.expenseId);
+    if (earlier && earlier.status === 'NEEDS_CONFIRMATION') ctx.say(EARLIER_DRAFT_WAITING(`${earlier.merchant}, ${inr(earlier.amountMinor)}`));
+  }
   await setState(ctx, 'AWAITING_CONFIRMATION', expense.id);
   const flags = ((expense.aiExtractedJson ?? {}) as { flags?: string[] }).flags ?? [];
   await show(ctx, expense, { ignoredInstructions: flags.includes('PROMPT_INJECTION') });
@@ -258,7 +265,7 @@ async function handleText(ctx: Ctx, text: string) {
     return newTextExpense(ctx, text, data.receiptId ?? null);
   }
 
-  if (reply.kind === 'YES' || reply.kind === 'NO') return void ctx.say(NOTHING_WAITING);
+  if (reply.kind === 'YES' || reply.kind === 'NO' || reply.kind === 'SHOW') return void ctx.say(NOTHING_WAITING);
   if (reply.kind === 'AMOUNT') return void ctx.say(`What was the ${text.trim()} for? Describe it, for example: taxi for a client meeting.`);
   return newTextExpense(ctx, text, null);
 }
@@ -279,6 +286,8 @@ async function confirmationReply(ctx: Ctx, current: ExpenseRow, reply: ReturnTyp
       await discardExpense(ctx.actor, current);
       await clearState(ctx);
       return void ctx.say('Cancelled. Your receipt is saved if you want to use it again.');
+    case 'SHOW':
+      return show(ctx, current);
     case 'AMOUNT':
       return applyCorrection(ctx, current, { field: 'amount', value: String(reply.amountMinor / 100) });
     case 'CORRECTION':

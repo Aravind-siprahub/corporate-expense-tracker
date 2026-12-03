@@ -6,6 +6,7 @@ import { audit, clientIp } from '../../audit';
 import { createLinkCode } from '../../channels/linking';
 import { mask } from '../../channels/linking';
 import { simulatorEnabled } from '../../channels/types';
+import { linkMessage, whatsappBusinessNumber, whatsappLinkUrl } from '../../channels/whatsappNumber';
 
 export const channels = Router();
 
@@ -32,7 +33,16 @@ channels.post(
     const { channel } = parse<{ channel: 'WHATSAPP' | 'SLACK' | 'EMAIL' | 'CONSOLE' }>(LinkSchema, req.body);
     if (channel === 'CONSOLE' && !simulatorEnabled()) throw new HttpError(400, 'That channel is not available');
     const { code, expiresAt } = await createLinkCode({ orgId: req.ctx.orgId!, memberId: req.ctx.memberId!, channel });
-    res.status(201).json({ code, expiresAt });
+    // For WhatsApp the app also gets the company number and a link that opens WhatsApp with the message typed.
+    // Both are public; the Meta credentials never leave the server. `url` is null when the number is not known,
+    // and the app then tells the employee to send the code to the company WhatsApp number.
+    let whatsapp: { number: string | null; url: string | null; message: string } | undefined;
+    if (channel === 'WHATSAPP') {
+      const message = linkMessage(code);
+      const digits = await whatsappBusinessNumber();
+      whatsapp = { number: digits ? `+${digits}` : null, url: digits ? whatsappLinkUrl(digits, message) : null, message };
+    }
+    res.status(201).json({ code, expiresAt, ...(whatsapp ? { whatsapp } : {}) });
   }),
 );
 

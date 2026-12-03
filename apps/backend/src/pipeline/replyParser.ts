@@ -8,6 +8,7 @@ export type Reply =
   | { kind: 'NO' }
   | { kind: 'STATUS' }
   | { kind: 'HELP' }
+  | { kind: 'SHOW' }
   | { kind: 'AMOUNT'; amountMinor: number }
   | { kind: 'CORRECTION'; field: 'amount' | 'merchant' | 'purpose' | 'date' | 'account' | 'paidby'; value: string }
   | { kind: 'OTHER' };
@@ -16,6 +17,7 @@ const YES = new Set(['yes', 'y', 'ok', 'okay', 'confirm', 'submit', 'done', 'yep
 const NO = new Set(['no', 'n', 'cancel', 'discard', 'stop', 'nope', 'nahi', 'nahin']);
 const HELP = new Set(['help', '?', 'hi', 'hello', 'hey', 'menu']);
 const STATUS = new Set(['status', 'my expenses', 'expenses']);
+const SHOW = new Set(['details', 'show', 'summary', 'repeat', 'again', 'show again']);
 
 const FIELDS: [RegExp, 'amount' | 'merchant' | 'purpose' | 'date' | 'account' | 'paidby'][] = [
   [/^(?:amount|total|price|cost)\b/i, 'amount'],
@@ -45,6 +47,7 @@ export function parseReply(raw: string): Reply {
   if (NO.has(lower)) return { kind: 'NO' };
   if (STATUS.has(lower)) return { kind: 'STATUS' };
   if (HELP.has(lower)) return { kind: 'HELP' };
+  if (SHOW.has(lower)) return { kind: 'SHOW' };
 
   const amount = parseAmount(text);
   if (amount !== null) return { kind: 'AMOUNT', amountMinor: amount };

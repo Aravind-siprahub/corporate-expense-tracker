@@ -1,5 +1,5 @@
-import { useRef, useState } from 'react';
-import { Alert, Pressable, Text, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { Alert, Linking, Pressable, Text, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import {
   Building2,
@@ -27,11 +27,160 @@ import {
 import { PasswordField, RefField, type InputRef } from './AuthScreen';
 import type { LinkedChannel, Me, OrgProfile } from '../lib/types';
 
-const CHANNELS: { key: 'WHATSAPP' | 'SLACK' | 'EMAIL'; label: string }[] = [
-  { key: 'WHATSAPP', label: 'WhatsApp' },
+const CHANNELS: { key: 'SLACK' | 'EMAIL'; label: string }[] = [
   { key: 'SLACK', label: 'Slack' },
   { key: 'EMAIL', label: 'Email' },
 ];
+
+interface IssuedWhatsAppCode {
+  code: string;
+  expiresAt: string;
+  /** The company number and a link that opens WhatsApp with the message already typed. Public; no Meta credential is involved. */
+  whatsapp?: { number: string | null; url: string | null; message: string };
+}
+
+const fmtTime = (iso: string) =>
+  new Date(iso).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+
+/** WhatsApp: connected or not, connect with a one-time code, open WhatsApp with the message typed, disconnect. */
+function WhatsAppCard() {
+  const qc = useQueryClient();
+  const [issued, setIssued] = useState<IssuedWhatsAppCode | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [openError, setOpenError] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const expired = issued ? new Date(issued.expiresAt).getTime() <= now : false;
+
+  // While a code is waiting, look every few seconds so the card turns to "Connected" by itself.
+  const channels = useQuery({
+    queryKey: ['channels'],
+    queryFn: () => api<LinkedChannel[]>('GET', '/corp/channels'),
+    refetchInterval: (q) => (issued && !expired && !q.state.data?.some((c) => c.channel === 'WHATSAPP') ? 3000 : false),
+  });
+  const wa = channels.data?.find((c) => c.channel === 'WHATSAPP');
+  // A code was issued here and the number is now linked: the link just happened.
+  const justConnected = Boolean(wa && issued);
+
+  useEffect(() => {
+    if (!issued) return;
+    const id = setInterval(() => setNow(Date.now()), 5000);
+    return () => clearInterval(id);
+  }, [issued]);
+
+  const connect = useMutation({
+    mutationFn: () => api<IssuedWhatsAppCode>('POST', '/corp/channels/link-code', { channel: 'WHATSAPP' }),
+    onSuccess: (r) => {
+      setIssued(r);
+      setCopied(false);
+      setOpenError(null);
+      setNow(Date.now());
+    },
+  });
+  const disconnect = useMutation({
+    mutationFn: (id: string) => api('DELETE', `/corp/channels/${id}`),
+    onSuccess: () => {
+      setIssued(null);
+      qc.invalidateQueries({ queryKey: ['channels'] });
+    },
+  });
+
+  const openWhatsApp = async (url: string) => {
+    setOpenError(null);
+    try {
+      await Linking.openURL(url);
+    } catch {
+      setOpenError('Could not open WhatsApp. Copy the code and send it to the company WhatsApp number yourself.');
+    }
+  };
+
+  return (
+    <View className="rounded-xl border border-slate-200 bg-white p-3">
+      <View className="flex-row items-center justify-between">
+        <Text className="text-sm font-semibold text-slate-900">WhatsApp</Text>
+        <View className={`rounded-full px-2.5 py-0.5 ${wa ? 'bg-emerald-50' : 'bg-slate-100'}`}>
+          <Text className={`text-xs font-medium ${wa ? 'text-emerald-700' : 'text-slate-600'}`}>
+            {channels.isLoading ? 'Checking…' : wa ? 'Connected' : 'Not connected'}
+          </Text>
+        </View>
+      </View>
+      <Notice error={connect.error ?? disconnect.error ?? channels.error} />
+      {openError && <Notice>{openError}</Notice>}
+      {justConnected && wa && (
+        <Notice tone="success">WhatsApp is connected. Send a receipt photo or describe an expense in WhatsApp to try it.</Notice>
+      )}
+
+      {wa ? (
+        <View className="mt-3 gap-3">
+          <Text className="text-sm text-slate-600">
+            Connected number: <Text className="font-mono font-semibold text-slate-800">{wa.account}</Text>
+          </Text>
+          <Btn
+            label={disconnect.isPending ? 'Disconnecting…' : 'Disconnect WhatsApp'}
+            variant="danger"
+            icon={Trash2}
+            disabled={disconnect.isPending}
+            onPress={() =>
+              Alert.alert('Disconnect WhatsApp', `Disconnect ${wa.account}? Messages from it will stop being accepted. You can connect it again later.`, [
+                { text: 'Cancel', style: 'cancel' },
+                { text: 'Disconnect', style: 'destructive', onPress: () => disconnect.mutate(wa.id) },
+              ])
+            }
+          />
+        </View>
+      ) : (
+        <View className="mt-3 gap-3">
+          <Text className="text-xs text-slate-500">
+            Send receipt photos, PDFs or a short description of an expense to the company WhatsApp number.
+          </Text>
+          {!issued || expired ? (
+            <View className="gap-3">
+              {issued && expired && <Notice tone="warn">That code expired. Get a new one and send it within 15 minutes.</Notice>}
+              <Btn
+                label={connect.isPending ? 'Creating code…' : 'Connect WhatsApp'}
+                icon={MessageSquare}
+                disabled={connect.isPending}
+                onPress={() => connect.mutate()}
+              />
+            </View>
+          ) : (
+            <View className="rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+              <View className="flex-row items-center justify-between rounded-lg bg-white px-3 py-2">
+                <Text className="font-mono text-base font-bold tracking-widest text-slate-900" accessibilityLabel="Your one-time code">
+                  {issued.code}
+                </Text>
+                <Pressable
+                  onPress={async () => {
+                    await Clipboard.setStringAsync(issued.code);
+                    setCopied(true);
+                  }}
+                  className="flex-row items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1"
+                >
+                  <Copy size={14} color={colors.text2} />
+                  <Text className="text-xs font-semibold text-slate-700">{copied ? 'Copied' : 'Copy'}</Text>
+                </Pressable>
+              </View>
+              <Text className="mt-2 text-xs text-emerald-900">
+                {issued.whatsapp?.url
+                  ? '1. Tap Open WhatsApp. Your code is already typed in the message.\n2. Press Send, from the number you want to connect.\n3. Wait for the reply saying it is linked. This card updates by itself.'
+                  : `1. Send this code in a WhatsApp message${issued.whatsapp?.number ? ` to ${issued.whatsapp.number}` : ' to the company WhatsApp number'}, from the number you want to connect.\n2. Wait for the reply saying it is linked. This card updates by itself.`}
+              </Text>
+              {issued.whatsapp?.url && (
+                <View className="mt-3">
+                  <Btn
+                    label={`Open WhatsApp${issued.whatsapp.number ? ` (${issued.whatsapp.number})` : ''}`}
+                    icon={MessageSquare}
+                    onPress={() => openWhatsApp(issued.whatsapp!.url!)}
+                  />
+                </View>
+              )}
+              <Text className="mt-2 text-xs text-slate-500">The code works once and expires at {fmtTime(issued.expiresAt)} (15 minutes).</Text>
+            </View>
+          )}
+        </View>
+      )}
+    </View>
+  );
+}
 
 export function SettingsScreen() {
   const me = useMe();
@@ -122,9 +271,7 @@ function SettingsForm({
   });
 
   // Connected messaging channels
-  const [selectedChannel, setSelectedChannel] = useState<
-    'WHATSAPP' | 'SLACK' | 'EMAIL'
-  >('WHATSAPP');
+  const [selectedChannel, setSelectedChannel] = useState<'SLACK' | 'EMAIL'>('SLACK');
   const [linkCode, setLinkCode] = useState<{
     channel: string;
     code: string;
@@ -138,7 +285,7 @@ function SettingsForm({
   });
 
   const makeCode = useMutation({
-    mutationFn: (channel: 'WHATSAPP' | 'SLACK' | 'EMAIL') =>
+    mutationFn: (channel: 'SLACK' | 'EMAIL') =>
       api<{ code: string; expiresAt: string }>('POST', '/corp/channels/link-code', {
         channel,
       }),
@@ -156,6 +303,8 @@ function SettingsForm({
     mutationFn: (id: string) => api('DELETE', `/corp/channels/${id}`),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['channels'] }),
   });
+  // WhatsApp has its own card; the list below is for Slack and email.
+  const otherChannels = (linked.data ?? []).filter((c) => c.channel !== 'WHATSAPP');
 
   return (
     <Screen title="Settings" subtitle="Profile, organisation and connected channels">
@@ -265,13 +414,14 @@ function SettingsForm({
       <Panel title="Connected Messaging Channels" icon={MessageSquare} tone="teal">
         <View className="gap-3">
           <Text className="text-xs text-slate-500">
-            Link your WhatsApp number, Slack account or email so you can submit receipt photos and text expenses from chat.
+            Connect WhatsApp, Slack or email to submit receipt photos and text expenses from chat. Nothing is submitted until you confirm it.
           </Text>
+          <WhatsAppCard />
           <Notice error={linked.error ?? makeCode.error ?? unlink.error} />
 
-          {(linked.data?.length ?? 0) > 0 && (
+          {otherChannels.length > 0 && (
             <View className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-slate-50 px-3">
-              {linked.data!.map((c) => (
+              {otherChannels.map((c) => (
                 <View
                   key={c.id}
                   className="flex-row items-center justify-between py-2.5"
@@ -313,7 +463,7 @@ function SettingsForm({
 
           <View>
             <Text className="mb-1.5 text-xs font-medium text-slate-500">
-              Generate a one-time link code for:
+              Link Slack or email with a one-time code:
             </Text>
             <View className="flex-row flex-wrap gap-2">
               {CHANNELS.map((c) => (

@@ -35,8 +35,12 @@ export const HELP_TEXT = [
   '- Send a photo or PDF of a receipt.',
   '- Or describe an expense: Spent Rs 450 on a taxi for a client meeting',
   '- Send "status" to see your recent expenses.',
+  '- Send "details" to see the expense waiting for you again.',
   'I will show you what I understood. Reply YES to submit it, NO to cancel, or fix a detail, for example: amount 520',
 ].join('\n');
+
+export const EARLIER_DRAFT_WAITING = (summary: string) =>
+  `Note: an earlier expense (${summary}) was never confirmed. It is still saved as a draft in the Expense Tracker app, where you can finish or delete it. What I show next is the new one.`;
 
 export const NOTHING_WAITING =
   'There is nothing waiting for you to confirm. Send a photo of a receipt, or describe an expense in a message.';
