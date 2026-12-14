@@ -110,6 +110,11 @@ enum ExtractionStatus {
   FAILED
 }
 
+enum ReimbursementStatus {
+  PENDING
+  REIMBURSED
+}
+
 model User {
   id           String          @id @default(cuid())
   email        String          @unique
@@ -156,6 +161,7 @@ model Organization {
   policies        Policy[]
   violations      PolicyViolation[]
   receipts        Receipt[]
+  reimbursements  Reimbursement[]
   channelIdentities ChannelIdentity[]
 }
 
@@ -177,6 +183,7 @@ model OrgMember {
   expenses       Expense[]    @relation("ExpenseSubmitter")
   assignedExpenses Expense[]  @relation("ExpenseApprover")
   uploadedReceipts Receipt[]  @relation("ReceiptUploader")
+  recordedReimbursements Reimbursement[] @relation("ReimbursementRecorder")
   channelIdentities ChannelIdentity[]
 
   @@unique([organizationId, userId])
@@ -271,6 +278,7 @@ model Expense {
   glAccount        GlAccount?     @relation(fields: [glAccountId], references: [id], onDelete: NoAction)
   violations       PolicyViolation[]
   receipts         Receipt[]
+  reimbursement    Reimbursement?
 
   @@unique([organizationId, sourceChannel, sourceMessageId])
   @@index([organizationId, status])
@@ -482,4 +490,21 @@ model SimulatedMessage {
   createdAt      DateTime @default(now())
 
   @@index([memberId, createdAt])
+}
+
+// Tracks payout of an approved expense (FR-REI-1..3). Actual payment is out of scope; finance records the date and bank/UTR reference.
+model Reimbursement {
+  id             String              @id @default(cuid())
+  organizationId String
+  expenseId      String              @unique
+  status         ReimbursementStatus @default(PENDING)
+  reimbursedAt   DateTime?           @db.Date
+  reference      String?
+  recordedById   String?
+  createdAt      DateTime            @default(now())
+  organization   Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  expense        Expense             @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+  recordedBy     OrgMember?          @relation("ReimbursementRecorder", fields: [recordedById], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, status])
 }

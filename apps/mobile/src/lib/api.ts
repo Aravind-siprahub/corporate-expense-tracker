@@ -152,3 +152,42 @@ export async function apiUpload<T = unknown>(path: string, formData: FormData): 
   if (!res.ok) throw new ApiError(res.status, data?.message ?? 'Upload failed', data);
   return data as T;
 }
+
+/** Downloads an authenticated plain-text or CSV response (e.g. reimbursement export). */
+export async function apiText(path: string): Promise<string> {
+  const sentToken = token;
+  let res: Response;
+  try {
+    let slowReported = false;
+    res = await fetchWithTimeout(
+      API_URL + path,
+      {
+        method: 'GET',
+        headers: {
+          ...(sentToken ? { authorization: `Bearer ${sentToken}` } : {}),
+        },
+      },
+      {
+        timeoutMs: REQUEST_TIMEOUT_MS,
+        onSlow: () => {
+          slowReported = true;
+          markSlow();
+        },
+        onDone: () => {
+          if (slowReported) markSlowDone();
+        },
+      },
+    );
+  } catch (e) {
+    if (e instanceof TimeoutError) throw new ApiError(0, 'The server is taking too long to answer. Please try again in a moment.');
+    throw new ApiError(0, 'Cannot reach the server. Check your internet connection and try again.');
+  }
+  const refreshed = res.headers.get('x-refresh-token');
+  if (refreshed) await saveToken(refreshed);
+  if (!res.ok) {
+    const data = (await res.json().catch(() => null)) as ApiErrorData | null;
+    if (res.status === 401 && sentToken && sentToken === token && data?.code === 'SESSION_EXPIRED') onUnauthorized?.();
+    throw new ApiError(res.status, data?.message ?? 'Export failed', data);
+  }
+  return res.text();
+}

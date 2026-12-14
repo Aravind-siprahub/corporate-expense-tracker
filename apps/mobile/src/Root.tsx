@@ -35,6 +35,7 @@ import {
   ScanReceiptScreen,
 } from './screens/ScanReceiptScreen';
 import { ApprovalsScreen } from './screens/ApprovalsScreen';
+import { ReimbursementsScreen } from './screens/ReimbursementsScreen';
 import { PoliciesScreen } from './screens/PoliciesScreen';
 import { AccountsScreen } from './screens/AccountsScreen';
 import { PeopleScreen } from './screens/PeopleScreen';
@@ -211,6 +212,11 @@ function Main() {
           name="Approvals"
           component={ApprovalsScreen}
           options={{ title: 'Approvals' }}
+        />
+        <Stack.Screen
+          name="Reimbursements"
+          component={ReimbursementsScreen}
+          options={{ title: 'Reimbursements' }}
         />
         <Stack.Screen
           name="Policies"

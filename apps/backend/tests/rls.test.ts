@@ -38,6 +38,7 @@ describe('row level security', () => {
         'InboundMessage',
         'SimulatedMessage',
         'ConversationState',
+        'Reimbursement',
         'Receipt',
         'Approval',
         'PolicyViolation',

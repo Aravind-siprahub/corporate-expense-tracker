@@ -314,6 +314,29 @@ export const ApprovalQueueQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(25),
 });
 
+// ── Reimbursements (Phase 16) ──
+export const ReimbursementListQuerySchema = z.object({
+  status: z.enum(['pending', 'reimbursed']).default('pending'),
+  from: day.optional(),
+  to: day.optional(),
+  q: z.string().trim().max(100).optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(25),
+});
+
+export const MarkReimbursedSchema = z
+  .object({
+    reimbursedAt: day.optional(),
+    reference: z.string().trim().min(2, 'Enter a payment or UTR reference').max(120),
+  })
+  .strict();
+
+export const ReimbursementExportQuerySchema = z.object({
+  status: z.enum(['pending', 'reimbursed', 'all']).default('reimbursed'),
+  from: day.optional(),
+  to: day.optional(),
+});
+
 // ── Receipts and AI extraction (Phase 9) ──
 const confidence = z.number().min(0).max(1);
 

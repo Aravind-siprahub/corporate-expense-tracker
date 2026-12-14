@@ -49,6 +49,13 @@ export interface ReceiptSummary {
   createdAt: string;
 }
 
+export interface ReimbursementInfo {
+  status: 'PENDING' | 'REIMBURSED';
+  reimbursedAt: string | null;
+  reference: string | null;
+  recordedBy: string | null;
+}
+
 export interface ExpenseRow {
   id: string;
   status: ExpenseStatus;
@@ -73,6 +80,7 @@ export interface ExpenseRow {
   /** What the AI read, kept separate from what the employee confirmed. */
   aiExtractedJson?: unknown;
   receipts?: ReceiptSummary[];
+  reimbursement?: ReimbursementInfo | null;
   submittedAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -114,6 +122,7 @@ export const ACTION_LABEL: Record<string, string> = {
   'expense.rejected': 'Rejected',
   'expense.clarification_requested': 'Question asked',
   'expense.auto_approved': 'Approved automatically',
+  'expense.reimbursed': 'Reimbursed',
   'expense.deleted': 'Deleted',
   'expense.notified': 'Chat notice sent',
   'expense.notification_not_sent': 'Chat notice not sent',
@@ -126,7 +135,18 @@ export const ACTION_LABEL: Record<string, string> = {
  * request: delivery is a separate fact, and it is shown as such.
  */
 export function timelineNote(t: { action: string; after: unknown }): string | null {
-  const a = (t.after ?? {}) as { channel?: string; reason?: string; code?: number | null; title?: string | null };
+  const a = (t.after ?? {}) as {
+    channel?: string;
+    reason?: string;
+    code?: number | null;
+    title?: string | null;
+    reference?: string | null;
+    reimbursedAt?: string | null;
+  };
+  if (t.action === 'expense.reimbursed') {
+    const parts = [a.reference ? `Ref: ${a.reference}` : null, a.reimbursedAt ?? null].filter(Boolean);
+    return parts.length > 0 ? parts.join(' · ') : null;
+  }
   // A message from the in-app test chat was simulated: it must never read as a WhatsApp message.
   if (a.channel === 'CONSOLE' && t.action === 'expense.notified') return 'Simulated test message in the app test chat. It was not sent through WhatsApp.';
   const where = a.channel === 'SLACK' ? 'Slack' : a.channel === 'CONSOLE' ? 'The test chat' : 'WhatsApp';

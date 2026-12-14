@@ -86,6 +86,7 @@ export const ACTION_LABEL: Record<string, string> = {
   'expense.rejected': 'Rejected',
   'expense.clarification_requested': 'Question asked',
   'expense.auto_approved': 'Approved automatically',
+  'expense.reimbursed': 'Reimbursed',
   'expense.discarded': 'Discarded',
   'expense.deleted': 'Deleted',
   'receipt.attached': 'Receipt attached',
@@ -100,7 +101,18 @@ export const ACTION_LABEL: Record<string, string> = {
  * request: delivery is a separate fact, and it is shown as such.
  */
 export function timelineNote(t: { action: string; after: unknown }): string | null {
-  const a = (t.after ?? {}) as { channel?: string; reason?: string; code?: number | null; title?: string | null };
+  const a = (t.after ?? {}) as {
+    channel?: string;
+    reason?: string;
+    code?: number | null;
+    title?: string | null;
+    reference?: string | null;
+    reimbursedAt?: string | null;
+  };
+  if (t.action === 'expense.reimbursed') {
+    const parts = [a.reference ? `Ref: ${a.reference}` : null, a.reimbursedAt ?? null].filter(Boolean);
+    return parts.length > 0 ? parts.join(' · ') : null;
+  }
   // A message from the in-app test chat was simulated: it must never read as a WhatsApp message.
   if (a.channel === 'CONSOLE' && t.action === 'expense.notified') return 'Simulated test message in the app test chat. It was not sent through WhatsApp.';
   const where = a.channel === 'SLACK' ? 'Slack' : a.channel === 'CONSOLE' ? 'The test chat' : 'WhatsApp';
@@ -127,6 +139,38 @@ export interface ReceiptSummary {
   extractionStatus: 'PENDING' | 'DONE' | 'FAILED';
   extractionModel: string | null;
   createdAt: string;
+}
+
+export interface ReimbursementInfo {
+  status: 'PENDING' | 'REIMBURSED';
+  reimbursedAt: string | null;
+  reference: string | null;
+  recordedBy: string | null;
+}
+
+export interface ReimbursementItem {
+  expenseId: string;
+  expenseReference: string;
+  merchant: string;
+  expenseDate: string;
+  amountMinor: number;
+  currency: string;
+  paymentMethod: string;
+  businessPurpose: string;
+  glAccount: { id: string; code: string; name: string } | null;
+  submitter: { id: string; name: string; email: string; employeeCode: string | null };
+  status: 'PENDING' | 'REIMBURSED';
+  reimbursedAt: string | null;
+  reference: string | null;
+  recordedBy: string | null;
+}
+
+export interface ReimbursementPage {
+  items: ReimbursementItem[];
+  page: number;
+  limit: number;
+  total: number;
+  totalAmountMinor: number;
 }
 
 export interface ExpenseRow {
@@ -157,6 +201,7 @@ export interface ExpenseRow {
     flags?: string[];
   } | null;
   receipts?: ReceiptSummary[];
+  reimbursement?: ReimbursementInfo | null;
   submittedAt: string | null;
   createdAt: string;
   updatedAt?: string;

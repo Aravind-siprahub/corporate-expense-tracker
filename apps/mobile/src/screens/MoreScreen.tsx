@@ -3,6 +3,7 @@ import { useNavigation } from '@react-navigation/native';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../lib/api';
 import {
+  Banknote,
   BookOpen,
   Camera,
   CheckSquare,
@@ -40,6 +41,12 @@ const items: {
     icon: CheckSquare,
     tone: 'green',
     roles: ['MANAGER', 'FINANCE_ADMIN'],
+  },
+  {
+    route: 'Reimbursements',
+    label: 'Reimbursements',
+    icon: Banknote,
+    tone: 'teal',
   },
   {
     route: 'Accounts',

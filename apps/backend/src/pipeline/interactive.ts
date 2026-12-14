@@ -246,6 +246,8 @@ export function blockedText(v: ViolationLine[]): string {
 export const approvedText = (ref: string, amountMinor: number) => `✅ Expense approved\nExpense ID: ${ref}\nAmount: ${money(amountMinor)}\nStatus: Approved`;
 export const autoApprovedText = (ref: string, amountMinor: number) => `✅ Expense approved\nExpense ID: ${ref}\nAmount: ${money(amountMinor)}\nStatus: Approved automatically (within company policy)`;
 export const rejectedText = (ref: string, reason: string | null) => `❌ Expense rejected\nExpense ID: ${ref}\nReason: ${reason && reason.trim() ? reason.trim() : 'No reason was given.'}`;
+export const reimbursedText = (ref: string, amountMinor: number, paymentReference: string, reimbursedAt: string) =>
+  `💸 Expense reimbursed\nExpense ID: ${ref}\nAmount: ${money(amountMinor)}\nDate: ${longDate(reimbursedAt)}\nReference: ${paymentReference}`;
 
 export function clarificationMessage(expenseId: string, ref: string, question: string | null): OutgoingMessage {
   const text = ['Additional information is required for your expense.', `Expense ID: ${ref}`, `Question: ${question && question.trim() ? question.trim() : 'Please check the details and update them.'}`, '', 'Tap Update details to answer. Your answer goes back to the approver.'].join('\n');

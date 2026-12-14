@@ -1,7 +1,7 @@
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, CircleHelp, Gavel, History, Paperclip, Pencil, Receipt, Send, ShieldCheck, Trash2, Undo2, XCircle } from 'lucide-react';
+import { Banknote, CheckCircle2, CircleHelp, Gavel, History, Paperclip, Pencil, Receipt, Send, ShieldCheck, Trash2, Undo2, XCircle } from 'lucide-react';
 import { api, ApiError } from '../../../_lib/api';
 import { dayLabel, inr } from '../../../_lib/format';
 import {
@@ -85,6 +85,7 @@ export default function ExpenseDetailPage() {
     qc.invalidateQueries({ queryKey: ['expense', id] });
     qc.invalidateQueries({ queryKey: ['expenses'] });
     qc.invalidateQueries({ queryKey: ['approvals'] });
+    qc.invalidateQueries({ queryKey: ['reimbursements'] });
   };
   const submit = useMutation({ mutationFn: () => api('POST', `/corp/expenses/${id}/submit`), onSuccess: done });
   const withdraw = useMutation({ mutationFn: () => api('POST', `/corp/expenses/${id}/withdraw`), onSuccess: done });
@@ -117,7 +118,22 @@ export default function ExpenseDetailPage() {
       <PageHeader
         title={e.merchant}
         subtitle={`${dayLabel(e.expenseDate)}${mine ? '' : ` · submitted by ${e.submitter.name}`}`}
-        action={<span className={badgeClass(e.status)}>{STATUS_LABEL[e.status]}</span>}
+        action={
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <span className={badgeClass(e.status)}>{STATUS_LABEL[e.status]}</span>
+            {e.status === 'APPROVED' && (
+              e.reimbursement?.status === 'REIMBURSED' ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-teal-50 px-2.5 py-0.5 text-xs font-medium text-teal-700 ring-1 ring-inset ring-teal-200">
+                  <Banknote size={13} /> Reimbursed
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-700 ring-1 ring-inset ring-amber-200">
+                  Awaiting payout
+                </span>
+              )
+            )}
+          </div>
+        }
       />
       <Notice error={submit.error ?? withdraw.error ?? remove.error} />
       {submit.error instanceof ApiError && submit.error.data?.details?.violations && (
@@ -220,6 +236,26 @@ export default function ExpenseDetailPage() {
             <Row label="Submitted by">{e.submitter.name}</Row>
             <Row label="Source">{e.sourceChannel === 'APP' ? 'App' : e.sourceChannel}</Row>
             {e.reference && <Row label="Reference">{e.reference}</Row>}
+            {e.status === 'APPROVED' && (
+              <Row label="Reimbursement">
+                {e.reimbursement?.status === 'REIMBURSED' ? (
+                  <span className="text-emerald-700">
+                    Paid{e.reimbursement.reimbursedAt ? ` on ${dayLabel(e.reimbursement.reimbursedAt)}` : ''}
+                    {e.reimbursement.reference ? (
+                      <> · UTR/Ref <span className="font-mono text-slate-800">{e.reimbursement.reference}</span></>
+                    ) : null}
+                    {e.reimbursement.recordedBy ? ` (by ${e.reimbursement.recordedBy})` : ''}
+                  </span>
+                ) : (
+                  <span className="text-amber-700">
+                    Awaiting reimbursement
+                    {me.data?.organization?.role === 'FINANCE_ADMIN' && (
+                      <> · <Link to="/reimbursements" className="font-medium text-primary-700 underline">Record payout</Link></>
+                    )}
+                  </span>
+                )}
+              </Row>
+            )}
           </dl>
         </Panel>
 

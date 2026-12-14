@@ -25,7 +25,7 @@ import {
   timelineNote,
   type ExpenseDetail,
 } from '../lib/types';
-import { DuplicateNotice, ReceiptPreview, StatusBadge, ViolationList } from '../CorpWidgets';
+import { DuplicateNotice, ReceiptPreview, StatusBadge, ViolationList, Badge } from '../CorpWidgets';
 import {
   Btn,
   Field,
@@ -146,6 +146,7 @@ export function ExpenseDetailScreen() {
     qc.invalidateQueries({ queryKey: ['expense', id] });
     qc.invalidateQueries({ queryKey: ['expenses'] });
     qc.invalidateQueries({ queryKey: ['approvals'] });
+    qc.invalidateQueries({ queryKey: ['reimbursements'] });
   };
 
   const submit = useMutation({
@@ -208,7 +209,21 @@ export function ExpenseDetailScreen() {
     <Screen
       title={e.merchant}
       subtitle={`${dayLabel(e.expenseDate)}${mine ? '' : ` · submitted by ${e.submitter.name}`}`}
-      action={<StatusBadge status={e.status} />}
+      action={
+        <View className="items-end gap-1">
+          <StatusBadge status={e.status} />
+          {e.status === 'APPROVED' && (
+            <Badge
+              label={
+                e.reimbursement?.status === 'REIMBURSED'
+                  ? 'Reimbursed'
+                  : 'Awaiting payout'
+              }
+              tone={e.reimbursement?.status === 'REIMBURSED' ? 'teal' : 'amber'}
+            />
+          )}
+        </View>
+      }
       onRefresh={() => q.refetch()}
       refreshing={q.isRefetching}
     >
@@ -359,6 +374,16 @@ export function ExpenseDetailScreen() {
             value={e.sourceChannel === 'APP' ? 'App' : e.sourceChannel}
           />
           {e.reference ? <DetailRow label="Reference" value={e.reference} /> : null}
+          {e.status === 'APPROVED' && (
+            <DetailRow
+              label="Reimbursement"
+              value={
+                e.reimbursement?.status === 'REIMBURSED'
+                  ? `Paid${e.reimbursement.reimbursedAt ? ` on ${dayLabel(e.reimbursement.reimbursedAt)}` : ''}${e.reimbursement.reference ? ` · Ref ${e.reimbursement.reference}` : ''}`
+                  : 'Awaiting reimbursement'
+              }
+            />
+          )}
         </View>
       </Panel>
 

@@ -30,6 +30,16 @@ export const expenseInclude = {
     },
     orderBy: { createdAt: 'asc' },
   },
+  reimbursement: {
+    select: {
+      id: true,
+      status: true,
+      reimbursedAt: true,
+      reference: true,
+      createdAt: true,
+      recordedBy: { select: { id: true, user: { select: { name: true } } } },
+    },
+  },
 } as const;
 export type ExpenseRow = Prisma.ExpenseGetPayload<{ include: typeof expenseInclude }>;
 const include = expenseInclude;
@@ -79,6 +89,14 @@ export const expenseView = (e: ExpenseRow) => ({
   fieldConfidence: e.fieldConfidence,
   aiExtractedJson: e.aiExtractedJson,
   receipts: e.receipts,
+  reimbursement: e.reimbursement
+    ? {
+        status: e.reimbursement.status,
+        reimbursedAt: e.reimbursement.reimbursedAt ? dayString(e.reimbursement.reimbursedAt) : null,
+        reference: e.reimbursement.reference,
+        recordedBy: e.reimbursement.recordedBy?.user.name ?? null,
+      }
+    : null,
   submittedAt: e.submittedAt,
   createdAt: e.createdAt,
   updatedAt: e.updatedAt,

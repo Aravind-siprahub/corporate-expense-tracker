@@ -26,6 +26,7 @@ import { ingestMessage } from './channels/ingest';
 import { startEmailPoller } from './channels/email';
 import { startRetentionJob } from './retention';
 import { receipts } from './routes/corp/receipts';
+import { reimbursements } from './routes/corp/reimbursements';
 
 // Exported so the automated tests can start the app on a random port.
 export const app = express();
@@ -95,7 +96,7 @@ app.get('/', (_req, res) => {
   res.json({ ok: true, service: 'corporate-expense-tracker-api', commit: process.env.RENDER_GIT_COMMIT?.slice(0, 7) ?? null });
 });
 
-app.use(auth, organization, employees, expenses, accounts, policies, approvals, receipts, aiStats, channels, dev, simulator);
+app.use(auth, organization, employees, expenses, accounts, policies, approvals, receipts, reimbursements, aiStats, channels, dev, simulator);
 
 app.use((_req, _res, next) => next(new HttpError(404, 'Not found')));
 

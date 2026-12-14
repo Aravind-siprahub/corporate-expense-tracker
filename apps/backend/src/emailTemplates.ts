@@ -302,3 +302,38 @@ export function decisionEmail(o: {
     `\nOpen it here: ${o.link}`;
   return { subject, html, text };
 }
+
+// ── Reimbursements ───────────────────────────────────────────────────────────
+
+/** To the employee whose approved expense was marked reimbursed by finance. */
+export function reimbursedEmail(o: {
+  name: string;
+  merchant: string;
+  amount: string;
+  reimbursedAt: string;
+  reference: string;
+  recordedBy: string;
+  link: string;
+}): Email {
+  const subject = `Your expense was reimbursed: ${o.merchant} ${o.amount}`;
+  const html = layout({
+    preheader: `${o.merchant}, ${o.amount}: reimbursed (ref ${o.reference}).`,
+    title: 'Your expense was reimbursed',
+    body:
+      para(`Hi ${esc(o.name)}, finance marked your approved expense at <strong>${esc(o.merchant)}</strong> for <strong>${esc(o.amount)}</strong> as reimbursed.`) +
+      detailRows([
+        ['Merchant', o.merchant],
+        ['Amount', o.amount],
+        ['Reimbursed date', o.reimbursedAt],
+        ['Payment reference', o.reference],
+        ['Recorded by', o.recordedBy],
+      ]) +
+      button('Open expense', o.link),
+    footer: `You received this because you submitted this expense.`,
+  });
+  const text =
+    `Hi ${o.name},\n\nFinance marked your approved expense at ${o.merchant} for ${o.amount} as reimbursed.\n\n` +
+    `Reimbursed date: ${o.reimbursedAt}\nPayment reference: ${o.reference}\nRecorded by: ${o.recordedBy}\n\n` +
+    `Open it here: ${o.link}`;
+  return { subject, html, text };
+}
