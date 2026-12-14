@@ -36,6 +36,8 @@ import {
 } from './screens/ScanReceiptScreen';
 import { ApprovalsScreen } from './screens/ApprovalsScreen';
 import { ReimbursementsScreen } from './screens/ReimbursementsScreen';
+import { ReportsScreen } from './screens/ReportsScreen';
+import { AuditLogScreen } from './screens/AuditLogScreen';
 import { PoliciesScreen } from './screens/PoliciesScreen';
 import { AccountsScreen } from './screens/AccountsScreen';
 import { PeopleScreen } from './screens/PeopleScreen';
@@ -217,6 +219,16 @@ function Main() {
           name="Reimbursements"
           component={ReimbursementsScreen}
           options={{ title: 'Reimbursements' }}
+        />
+        <Stack.Screen
+          name="Reports"
+          component={ReportsScreen}
+          options={{ title: 'Reports & GST' }}
+        />
+        <Stack.Screen
+          name="AuditLog"
+          component={AuditLogScreen}
+          options={{ title: 'Audit Log' }}
         />
         <Stack.Screen
           name="Policies"

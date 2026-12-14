@@ -4,11 +4,13 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '../lib/api';
 import {
   Banknote,
+  BarChart3,
   BookOpen,
   Camera,
   CheckSquare,
   ChevronRight,
   FlaskConical,
+  History,
   LogOut,
   Settings,
   ShieldCheck,
@@ -47,6 +49,20 @@ const items: {
     label: 'Reimbursements',
     icon: Banknote,
     tone: 'teal',
+  },
+  {
+    route: 'Reports',
+    label: 'Reports & GST',
+    icon: BarChart3,
+    tone: 'blue',
+    roles: ['MANAGER', 'FINANCE_ADMIN'],
+  },
+  {
+    route: 'AuditLog',
+    label: 'Audit Log',
+    icon: History,
+    tone: 'slate',
+    roles: ['FINANCE_ADMIN'],
   },
   {
     route: 'Accounts',

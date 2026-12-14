@@ -94,6 +94,19 @@ export const ACTION_LABEL: Record<string, string> = {
   'expense.notification_not_sent': 'Chat notice not sent',
   'expense.notification_unavailable': 'Chat notice not attempted',
   'expense.notification_failed': 'Chat notice not delivered',
+  'reimbursements.exported': 'Reimbursements CSV exported',
+  'reports.exported': 'Report CSV exported',
+  'organization.updated': 'Organisation settings updated',
+  'organization.retention_changed': 'Retention settings updated',
+  'employee.invited': 'Employee invited',
+  'employee.joined': 'Employee joined organisation',
+  'employee.updated': 'Employee role or manager updated',
+  'account.created': 'GL account created',
+  'account.updated': 'GL account updated',
+  'policy.created': 'Expense policy created',
+  'policy.updated': 'Expense policy updated',
+  'channel.linked': 'Chat channel linked',
+  'channel.unlinked': 'Chat channel unlinked',
 };
 
 /**
@@ -471,4 +484,150 @@ export function toMinorOptional(text: string): number | null | undefined {
   const n = Number(t);
   if (!Number.isFinite(n) || n < 0) return undefined;
   return Math.round(n * 100);
+}
+
+// ── Reports & Audit Log (Phase 17) ──
+
+export type ReportKind = 'expenses' | 'gst' | 'by-account' | 'by-employee' | 'violations';
+
+export interface ReportSummary {
+  from: string;
+  to: string;
+  approvedCount: number;
+  approvedAmountMinor: number;
+  pendingApprovalCount: number;
+  pendingApprovalAmountMinor: number;
+  rejectedCount: number;
+  rejectedAmountMinor: number;
+  needsClarificationCount: number;
+  reimbursement: {
+    pendingCount: number;
+    pendingAmountMinor: number;
+    reimbursedCount: number;
+    reimbursedAmountMinor: number;
+  };
+  violationCount: number;
+}
+
+export interface ReportTrend {
+  months: {
+    month: string;
+    approvedAmountMinor: number;
+    approvedCount: number;
+    submittedCount: number;
+  }[];
+}
+
+export interface ReportByAccount {
+  from: string;
+  to: string;
+  totalAmountMinor: number;
+  items: {
+    glAccountId: string | null;
+    code: string | null;
+    name: string;
+    count: number;
+    amountMinor: number;
+  }[];
+}
+
+export interface ReportByEmployee {
+  from: string;
+  to: string;
+  totalAmountMinor: number;
+  items: {
+    memberId: string;
+    name: string;
+    email: string;
+    employeeCode: string | null;
+    count: number;
+    amountMinor: number;
+  }[];
+}
+
+export interface ReportViolations {
+  from: string;
+  to: string;
+  total: number;
+  byRule: {
+    policyId: string;
+    policyName: string;
+    severity: PolicySeverity;
+    count: number;
+  }[];
+  recent: {
+    id: string;
+    expenseId: string;
+    expenseReference: string;
+    expenseDate: string;
+    merchant: string;
+    submitterName: string;
+    amountMinor: number;
+    expenseStatus: ExpenseStatus;
+    policyName: string;
+    policyVersion: number;
+    severity: PolicySeverity;
+    message: string;
+  }[];
+}
+
+export interface ReportGst {
+  from: string;
+  to: string;
+  totals: {
+    approvedCount: number;
+    withGstinCount: number;
+    totalGrossMinor: number;
+    totalTaxableMinor: number;
+    totalCgstMinor: number;
+    totalSgstMinor: number;
+    totalIgstMinor: number;
+    totalTaxMinor: number;
+  };
+  items: {
+    expenseId: string;
+    expenseReference: string;
+    expenseDate: string;
+    merchant: string;
+    submitterName: string;
+    supplierGstin: string | null;
+    invoiceNumber: string | null;
+    accountCode: string | null;
+    accountName: string | null;
+    grossMinor: number;
+    taxableMinor: number;
+    cgstMinor: number;
+    sgstMinor: number;
+    igstMinor: number;
+    totalTaxMinor: number;
+    currency: string;
+  }[];
+}
+
+export interface AuditVerifyResult {
+  ok: boolean;
+  entriesChecked: number;
+  entriesBeforeChainStarted: number;
+  problems: { id: string; problem: string }[];
+}
+
+export interface AuditLogItem {
+  id: string;
+  seq: number;
+  createdAt: string;
+  action: string;
+  entityType: string;
+  entityId: string;
+  actor: { id: string; name: string; email: string } | null;
+  ip: string | null;
+  before: unknown;
+  after: unknown;
+  hashed: boolean;
+}
+
+export interface AuditLogPage {
+  items: AuditLogItem[];
+  page: number;
+  limit: number;
+  total: number;
 }

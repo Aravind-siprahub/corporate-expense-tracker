@@ -337,6 +337,57 @@ export const ReimbursementExportQuerySchema = z.object({
   to: day.optional(),
 });
 
+// ── Reports and Audit Log (Phase 17) ──
+const MAX_REPORT_DAYS = 366;
+function validateDateSpan(v: { from: string; to: string }, ctx: z.RefinementCtx) {
+  if (v.from > v.to) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['to'], message: 'End date must be on or after the start date' });
+    return;
+  }
+  const start = new Date(`${v.from}T00:00:00.000Z`).getTime();
+  const end = new Date(`${v.to}T00:00:00.000Z`).getTime();
+  const spanDays = Math.round((end - start) / 86_400_000) + 1;
+  if (spanDays > MAX_REPORT_DAYS) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['to'],
+      message: `Choose a date range of up to ${MAX_REPORT_DAYS} days`,
+    });
+  }
+}
+
+export const ReportRangeQuerySchema = z
+  .object({
+    from: day,
+    to: day,
+  })
+  .superRefine(validateDateSpan);
+
+export const ReportTrendQuerySchema = z.object({
+  months: z.coerce.number().int().min(1).max(24).default(6),
+});
+
+export const ReportKindSchema = z.enum(['expenses', 'gst', 'by-account', 'by-employee', 'violations']);
+export type ReportKind = z.infer<typeof ReportKindSchema>;
+
+export const ReportExportQuerySchema = z
+  .object({
+    report: ReportKindSchema.default('expenses'),
+    from: day,
+    to: day,
+  })
+  .superRefine(validateDateSpan);
+
+export const AuditListQuerySchema = z.object({
+  actorId: z.string().min(1).max(64).optional(),
+  entityType: z.string().trim().min(1).max(40).optional(),
+  action: z.string().trim().min(1).max(80).optional(),
+  from: day.optional(),
+  to: day.optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(30),
+});
+
 // ── Receipts and AI extraction (Phase 9) ──
 const confidence = z.number().min(0).max(1);
 

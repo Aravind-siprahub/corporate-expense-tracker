@@ -28,7 +28,9 @@ Verified by automated tests against the real API and database unless noted.
 | Approvals | Automatic approval inside policy, routing to the right manager, approve, reject, send back with a comment, email notice |
 | Receipt reading | Groq reads photos and PDFs; unreadable images are flagged and nothing is invented; totals that do not add up are flagged; supplier GSTIN is shown |
 | Receipt safety | Encrypted at rest (AES-256-GCM), file type checked from the bytes, retention job, duplicate detection by file hash and by GSTIN plus invoice number |
-| Audit | Hash-chained audit log per organisation with a verify endpoint; the log is insert-only |
+| Audit | Hash-chained audit log per organisation with a verify endpoint and read-only audit viewer (`/corp/audit`, mobile Audit Log screen); the log is insert-only |
+| Reimbursements | Pending reimbursement queue for approved expenses, UTR/bank reference payout recording (`expense.reimbursed`), employee email & chat notifications, and audited payroll CSV export |
+| Reports and GST | Role-scoped spend summary, 6-month trend, breakdowns by account/employee/violations, GST input-tax report, and audited CSV exports (`/corp/reports/*`, mobile Reports & GST screen) |
 | Common pipeline | One queue and worker for all channels: identify the sender, read, apply policy, ask for confirmation, then submit. Nothing is submitted without the employee's yes |
 | Linking screens | Web Settings and mobile Settings link, list and unlink WhatsApp, Slack and email accounts with a one-time code (15 minutes, once, only a hash stored) |
 | Web and mobile apps | Web app (installable PWA) and Expo mobile app; a real Android phone read receipts from the gallery earlier in the project |
@@ -48,7 +50,7 @@ Slack and email are marked "needs live verification" and not "working", because 
 
 ## C. Not started
 
-SMS channel, reimbursement tracking, reports, data export, accounting-system integration.
+SMS channel, accounting-system integration, web UI for reports/audit viewer (implemented in mobile app and backend API).
 
 ## D. Security review
 
