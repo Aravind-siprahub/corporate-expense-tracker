@@ -1,7 +1,7 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { BookOpen, CheckSquare, House, ShieldCheck, LayoutDashboard, Loader2, LogOut, Receipt, Settings, Users, type LucideIcon } from 'lucide-react';
+import { BookOpen, CheckSquare, House, ShieldCheck, FlaskConical, LayoutDashboard, Loader2, LogOut, Receipt, Settings, Users, type LucideIcon } from 'lucide-react';
 import { api, getToken, setToken } from '../_lib/api';
 import { ROLE_LABEL, type Me, type Role } from '../_lib/types';
 import { Avatar, Loading, Notice, Panel, btn, btnGhost, input, type Tone } from './ui';
@@ -19,6 +19,10 @@ const nav: { href: string; label: string; icon: LucideIcon; tone: Tone; roles?: 
   { href: '/employees', label: 'People', icon: Users, tone: 'purple', roles: ['MANAGER', 'FINANCE_ADMIN'] },
   { href: '/settings', label: 'Settings', icon: Settings, tone: 'slate' },
 ];
+
+// Developer tool, hidden from normal navigation: shown only when the server has the simulator on AND VITE_SHOW_DEV_TOOLS=true.
+// (The page is still reachable at /test-chat when the simulator is on.)
+const testChatNav = { href: '/test-chat', label: 'Test chat', icon: FlaskConical, tone: 'amber' as Tone } as (typeof nav)[number];
 
 const ICON_COLOR: Record<Tone, string> = {
   blue: 'text-blue-500',
@@ -113,6 +117,14 @@ export function Shell({ children }: { children: ReactNode }) {
     refetchInterval: 30_000,
   });
   const waitingCount = waiting.data?.total ?? 0;
+  const sim = useQuery({
+    queryKey: ['sim-status'],
+    queryFn: () => api<{ enabled: boolean }>('GET', '/corp/simulator/status'),
+    enabled: Boolean(me.data?.organization),
+    retry: false,
+    staleTime: 5 * 60_000,
+  });
+  const simEnabled = sim.data?.enabled === true;
 
   useEffect(() => {
     const handler = (e: Event) => {
@@ -154,7 +166,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const active = (href: string) => path === href || path.startsWith(href + '/');
   const { user, organization } = me.data;
   const roleLabel = organization ? ROLE_LABEL[organization.role] : '';
-  const visibleNav = nav.filter((n) => !n.roles || (organization && n.roles.includes(organization.role)));
+  const visibleNav = [...nav, ...(simEnabled && import.meta.env.VITE_SHOW_DEV_TOOLS === 'true' ? [testChatNav] : [])].filter((n) => !n.roles || (organization && n.roles.includes(organization.role)));
 
   return (
     <div className="min-h-screen md:flex">

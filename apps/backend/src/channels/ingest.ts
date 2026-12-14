@@ -9,6 +9,7 @@ import prisma from '@repo/db';
 import type { Prisma } from '@repo/db';
 import { getAdapter, simulatorEnabled, type MessageChannel, type NormalizedMessage } from './types';
 import { mask, tryLinkFromMessage } from './linking';
+import { ensureDemoIdentity } from './demoAuth';
 import './console';
 import './slack';
 import './whatsapp';
@@ -36,7 +37,11 @@ export async function ingestMessage(msg: NormalizedMessage): Promise<IngestResul
   const text = msg.text ? msg.text.slice(0, MAX_TEXT) : null;
   const hash = hashId(msg.channel, externalId);
 
-  const identity = await prisma.channelIdentity.findUnique({ where: { channel_externalId: { channel: msg.channel, externalId } } });
+  let identity = await prisma.channelIdentity.findUnique({ where: { channel_externalId: { channel: msg.channel, externalId } } });
+  // The backend-configured demo number (POC only) is the one number that needs no linking step; anyone else is still a stranger.
+  if (!identity && msg.channel === 'WHATSAPP' && (await ensureDemoIdentity(externalId))) {
+    identity = await prisma.channelIdentity.findUnique({ where: { channel_externalId: { channel: msg.channel, externalId } } });
+  }
   // The message's own time (WhatsApp's 24-hour window runs from it), never later than now.
   const at = msg.sentAt && msg.sentAt.getTime() <= Date.now() ? msg.sentAt : new Date();
 

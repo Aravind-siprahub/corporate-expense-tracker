@@ -77,6 +77,8 @@ Acceptance list (Phase 10), all **simulated**, covered by existing or new tests:
 
 **Update:** interactive buttons and lists, the 24-hour window, delivery-failure recording and a send breaker were added afterwards. Details, tests and the real-vs-simulated table are in [whatsapp-interactive-flow.md](whatsapp-interactive-flow.md). The integration is **not production-ready** until real two-way interactive messaging is verified.
 
+While Meta blocks outgoing messages, the whole flow can be exercised with dummy data in the in-app **Test chat** (simulated messages, same pipeline): see [whatsapp-test-chat.md](whatsapp-test-chat.md). Its messages are never reported as WhatsApp delivery. Skipped on purpose until approved: Meta business verification, business profile, payment method, account unlock, app publishing, production deployment, paid hosting, approved message templates.
+
 ## 7. Files changed
 
 Backend: `channels/whatsappNumber.ts` (new), `channels/linking.ts`, `routes/corp/channels.ts`, `pipeline/replyParser.ts`, `pipeline/format.ts`, `pipeline/process.ts`, `tests/whatsappLinkFlow.test.ts` (new).
@@ -123,3 +125,11 @@ Web: `settings/page.tsx`. Mobile: `SettingsScreen.tsx`. Config: `.env.example` (
 | AI never approves; automatic approval off by default | Met |
 | Policy: blocking stops submission | Met |
 | Real end-to-end on WhatsApp | **Not met: blocked on Meta** |
+
+## Real two-way WhatsApp: what Meta allows (checked 2026-12-03)
+
+- The Cloud API sends interactive reply buttons (up to three) to a person who has messaged within the last 24 hours; nothing needs approval for those. Outside the window only approved templates can be sent (Meta: [send messages](https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/send-messages)).
+- Meta's setup guide creates a free test number automatically ([get started](https://developers.facebook.com/documentation/business-messaging/whatsapp/get-started)). Meta's pages do not state that this number is exempt from account health checks.
+- This account: WhatsApp Business Account "Test Messaging Account", review APPROVED, business verification `not_verified`; health status BLOCKED for the payment method (141006), business verification (141010) and missing business profile fields (131000: Legal Name, Country, Website). Sends are accepted, then reported failed with 131031 (account locked). Meta does not publish why a given account is locked.
+- Not possible without Meta changing the account: delivering any outgoing message from this account. No unofficial automation is used or wanted.
+- Officially supported ways forward, none done yet: (1) complete the business profile (free, needs the legal name); (2) open a Meta Direct Support case quoting the account and an fbtrace id; (3) create a fresh app and test WhatsApp account in a new business portfolio and re-link it (free; whether Meta leaves it unlocked is not documented, so unproven).

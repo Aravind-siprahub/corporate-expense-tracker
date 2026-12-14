@@ -260,20 +260,20 @@ describe('the interactive WhatsApp conversation (mocked Meta, simulated signed w
   it('a receipt photo is acknowledged first, then shown as a card with real values and three reply buttons', async () => {
     const { out, said } = await sendReceipt(empNo, { merchant: 'ABC Restaurant', amountMinor: 84000, invoice: 'INV-1042', tax: 4000, code: '6200' });
     assert.equal(out[0].body.type, 'text');
-    assert.equal(out[0].body.text.body, 'Receipt received. I am extracting your expense details.');
+    assert.equal(out[0].body.text.body, 'Receipt received. Extracting your expense details...');
     const card = out[1];
     assert.equal(card.body.type, 'interactive');
     assert.equal(card.body.interactive.type, 'button');
     const text: string = card.body.interactive.body.text;
     for (const line of [
-      'Receipt received. I have extracted the following details:',
+      'Expense details extracted',
       'Merchant: ABC Restaurant',
       'Invoice number: INV-1042',
       'Amount: ₹840.00',
       'GST: ₹40.00',
       'Payment method: Card',
-      'Suggested category: Meals & Entertainment',
-      'Please review and confirm the expense.',
+      'Category: Meals & Entertainment',
+      'Please review and confirm your expense.',
     ]) {
       assert.ok(text.includes(line), `the card says "${line}"`);
     }
@@ -286,7 +286,7 @@ describe('the interactive WhatsApp conversation (mocked Meta, simulated signed w
       { id: `ed:${e.id}`, title: 'Edit details' },
       { id: `ca:${e.id}`, title: 'Cancel' },
     ]);
-    assert.equal(said[0], 'Receipt received. I am extracting your expense details.');
+    assert.equal(said[0], 'Receipt received. Extracting your expense details...');
     // the receipt was downloaded from Meta's media host and stored encrypted
     const receipt = await t.prisma.receipt.findFirst({ where: { expenseId: e.id } });
     assert.ok(receipt, 'the receipt is attached to the draft');

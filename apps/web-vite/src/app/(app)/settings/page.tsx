@@ -99,6 +99,8 @@ interface LinkedChannel {
   /** Only the last 4 characters are ever sent by the server. */
   account: string;
   verifiedAt: string | null;
+  /** Set up by the administrator (POC demo number): shown as connected, with no Disconnect. */
+  managed?: boolean;
 }
 interface IssuedCode {
   code: string;
@@ -183,16 +185,20 @@ function WhatsAppCard() {
           <p className="text-sm text-slate-600">
             Connected number: <span className="font-mono font-medium text-slate-800">{wa.account}</span>
           </p>
-          <button
-            type="button"
-            className={btnGhost}
-            disabled={disconnect.isPending}
-            onClick={() => {
-              if (window.confirm(`Disconnect WhatsApp ${wa.account}? Messages from it will stop being accepted. You can connect it again later.`)) disconnect.mutate(wa.id);
-            }}
-          >
-            <Trash2 size={16} /> {disconnect.isPending ? 'Disconnecting…' : 'Disconnect WhatsApp'}
-          </button>
+          {wa.managed ? (
+            <span className="text-xs text-slate-500">Set up by your administrator</span>
+          ) : (
+            <button
+              type="button"
+              className={btnGhost}
+              disabled={disconnect.isPending}
+              onClick={() => {
+                if (window.confirm(`Disconnect WhatsApp ${wa.account}? Messages from it will stop being accepted. You can connect it again later.`)) disconnect.mutate(wa.id);
+              }}
+            >
+              <Trash2 size={16} /> {disconnect.isPending ? 'Disconnecting…' : 'Disconnect WhatsApp'}
+            </button>
+          )}
         </div>
       ) : (
         <div className="mt-3">

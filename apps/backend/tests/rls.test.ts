@@ -36,6 +36,7 @@ describe('row level security', () => {
         'ChannelIdentity',
         'ChannelLinkCode',
         'InboundMessage',
+        'SimulatedMessage',
         'ConversationState',
         'Receipt',
         'Approval',

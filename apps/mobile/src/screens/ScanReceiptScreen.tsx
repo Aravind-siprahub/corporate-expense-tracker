@@ -3,6 +3,7 @@ import { ActivityIndicator, Alert, Linking, Text, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
+import { File } from 'expo-file-system';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -105,18 +106,42 @@ export function ScanReceiptScreen() {
       setUploadError(new Error('That file is larger than 10 MB. Take a smaller photo or choose another file.'));
       return;
     }
+    // Phones sometimes report a PDF as a generic type; the server checks the real bytes anyway.
+    const mime = type && type !== 'application/octet-stream' ? type : /\.pdf$/i.test(name) ? 'application/pdf' : type;
+    // Read the picked file's bytes. The current file API is tried first; the older base64 reader is the fallback.
+    // (Expo's fetch only accepts bytes or a Blob in a form, never a bare { uri }.)
+    let bytes: Uint8Array | null = null;
     try {
-      // Read the picked file ourselves (this also works for content:// files) and hand Expo's fetch the bytes.
-      const base64 = await FileSystem.readAsStringAsync(uri, { encoding: 'base64' });
-      const raw = atob(base64);
-      const bytes = new Uint8Array(raw.length);
-      for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-      const fd = new FormData();
-      fd.append('file', { name, type, bytes: async () => bytes } as unknown as Blob);
-      await uploadFormData(fd);
-    } catch {
-      setUploadError(new Error('That file could not be read. Please try another photo or file.'));
+      bytes = new Uint8Array(await new File(uri).arrayBuffer());
+    } catch (e) {
+      if (__DEV__) console.warn('[upload] File.arrayBuffer failed, trying the base64 reader:', String(e));
+      try {
+        const raw = atob(await FileSystem.readAsStringAsync(uri, { encoding: 'base64' }));
+        bytes = new Uint8Array(raw.length);
+        for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+      } catch (e2) {
+        if (__DEV__) console.warn('[upload] base64 reader failed too:', String(e2));
+        // Last resort: copy the file into the app's own storage first, then read the copy.
+        try {
+          const copy = `${FileSystem.cacheDirectory}upload-${Date.now()}-${name.replace(/[^\w.-]/g, '_')}`;
+          await FileSystem.copyAsync({ from: uri, to: copy });
+          const raw = atob(await FileSystem.readAsStringAsync(copy, { encoding: 'base64' }));
+          bytes = new Uint8Array(raw.length);
+          for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+          void FileSystem.deleteAsync(copy, { idempotent: true });
+        } catch (e3) {
+          if (__DEV__) console.warn('[upload] copying the file failed too:', String(e3));
+        }
+      }
     }
+    if (!bytes || bytes.length === 0) {
+      setUploadError(new Error('That file could not be read. Please try another photo or file.'));
+      return;
+    }
+    const data = bytes;
+    const fd = new FormData();
+    fd.append('file', { name, type: mime, bytes: async () => data } as unknown as Blob);
+    await uploadFormData(fd);
   };
 
   const takePhoto = async () => {
@@ -158,7 +183,8 @@ export function ScanReceiptScreen() {
     try {
       const result = await DocumentPicker.getDocumentAsync({
         type: ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'],
-        copyToCacheDirectory: true,
+        // Keep the original (content://) location: Android refuses to read the picker's own cache copy in some setups.
+        copyToCacheDirectory: false,
       });
       if (result.canceled || !result.assets?.[0]) return;
       await uploadFile(result.assets[0].uri, result.assets[0].name, result.assets[0].mimeType ?? 'application/octet-stream', result.assets[0].size);

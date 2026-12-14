@@ -19,6 +19,8 @@ import { channels } from './routes/corp/channels';
 import { slackWebhook } from './routes/slackWebhook';
 import { whatsappWebhook } from './routes/whatsappWebhook';
 import { dev } from './routes/dev';
+import { simulator } from './routes/corp/simulator';
+import { simulatorEnabled } from './channels/types';
 import { startWorker } from './pipeline/worker';
 import { ingestMessage } from './channels/ingest';
 import { startEmailPoller } from './channels/email';
@@ -82,6 +84,10 @@ app.use(
 );
 app.use(slackWebhook); // reads its own raw body, so it comes before the JSON parser
 app.use(whatsappWebhook); // same: Meta signs the raw bytes
+// The test chat sends a receipt photo or PDF as base64, which needs a bigger body than anything else. Only while the
+// development simulator is on (never in production), and only for that one route.
+const bigJson = express.json({ limit: '15mb' });
+app.use('/corp/simulator/send', (req, res, next) => (simulatorEnabled() ? bigJson(req, res, next) : next()));
 app.use(express.json({ limit: '100kb' }));
 
 app.get('/', (_req, res) => {
@@ -89,7 +95,7 @@ app.get('/', (_req, res) => {
   res.json({ ok: true, service: 'corporate-expense-tracker-api', commit: process.env.RENDER_GIT_COMMIT?.slice(0, 7) ?? null });
 });
 
-app.use(auth, organization, employees, expenses, accounts, policies, approvals, receipts, aiStats, channels, dev);
+app.use(auth, organization, employees, expenses, accounts, policies, approvals, receipts, aiStats, channels, dev, simulator);
 
 app.use((_req, _res, next) => next(new HttpError(404, 'Not found')));
 

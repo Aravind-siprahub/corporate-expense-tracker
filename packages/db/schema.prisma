@@ -467,3 +467,19 @@ model ConversationState {
 
   @@unique([memberId, channel])
 }
+
+// The transcript of the in-app TEST chat (development and authorised demos only). Every row is a simulated message, never
+// a real WhatsApp message. No foreign keys on purpose, like InboundMessage.
+model SimulatedMessage {
+  id             String   @id @default(cuid())
+  organizationId String
+  memberId       String
+  // IN = the person "sent" it from the test chat, OUT = the system's answer or notice.
+  direction      String
+  // text | buttons | list | file
+  kind           String
+  payload        Json
+  createdAt      DateTime @default(now())
+
+  @@index([memberId, createdAt])
+}
