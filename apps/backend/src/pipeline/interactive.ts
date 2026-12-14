@@ -91,7 +91,7 @@ export const FIELD_NOUN: Record<EditField, string> = {
   invoice: 'invoice number',
 };
 
-export const ACK_TEXT = 'Receipt received. I am extracting your expense details.';
+export const ACK_TEXT = 'Receipt received. Extracting your expense details...';
 export const CANCEL_QUESTION = 'Are you sure you want to cancel this expense?';
 export const CANCELLED_TEXT = 'Your expense draft has been cancelled. You can send another receipt whenever you are ready.';
 export const EDIT_QUESTION = 'Which expense detail would you like to update?';
@@ -126,21 +126,21 @@ export interface CardExtras extends SummaryExtras {
  */
 export function cardMessage(e: ExpenseRow, x: CardExtras): OutgoingMessage {
   const day = e.expenseDate.toISOString().slice(0, 10);
-  const lines: string[] = [x.intro ?? (x.hasReceipt ? 'Receipt received. I have extracted the following details:' : 'I have understood the following expense:')];
+  const lines: string[] = [x.intro ?? (x.hasReceipt ? 'Expense details extracted' : 'I have understood the following expense:')];
   lines.push(`Merchant: ${e.merchant}`);
   lines.push(`Date: ${longDate(day)}`);
   lines.push(`Invoice number: ${e.invoiceNumber ?? 'Not found'}`);
   lines.push(`Amount: ${money(e.amountMinor)}`);
   lines.push(`GST: ${e.taxTotalMinor != null ? money(e.taxTotalMinor) : 'Not found'}`);
   lines.push(`Payment method: ${METHOD_TITLE[e.paymentMethod] ?? 'Not said'}`);
-  lines.push(`Suggested category: ${e.glAccount ? e.glAccount.name : 'Not set'}`);
+  lines.push(`Category: ${e.glAccount ? e.glAccount.name : 'Not set'}`);
   if (e.businessPurpose) lines.push(`Purpose: ${e.businessPurpose}`);
   if (x.invalidGstin) lines.push('Note: the GSTIN printed on the receipt did not pass its check, so I left it out.');
   if (x.unsure.length > 0) lines.push(`Please check: ${x.unsure.join(', ')} (I was not sure).`);
   if (x.ignoredInstructions) lines.push('I ignored an instruction found in the receipt.');
   for (const w of x.warnings) lines.push(`Note: ${w}`);
   lines.push('');
-  lines.push('Please review and confirm the expense.');
+  lines.push('Please review and confirm your expense.');
   const buttons: ReplyButton[] = [
     { id: replyId('cf', e.id), title: 'Confirm expense' },
     { id: replyId('ed', e.id), title: 'Edit details' },

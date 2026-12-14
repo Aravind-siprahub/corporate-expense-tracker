@@ -114,18 +114,22 @@ function WhatsAppCard() {
           <Text className="text-sm text-slate-600">
             Connected number: <Text className="font-mono font-semibold text-slate-800">{wa.account}</Text>
           </Text>
-          <Btn
-            label={disconnect.isPending ? 'Disconnecting…' : 'Disconnect WhatsApp'}
-            variant="danger"
-            icon={Trash2}
-            disabled={disconnect.isPending}
-            onPress={() =>
-              Alert.alert('Disconnect WhatsApp', `Disconnect ${wa.account}? Messages from it will stop being accepted. You can connect it again later.`, [
-                { text: 'Cancel', style: 'cancel' },
-                { text: 'Disconnect', style: 'destructive', onPress: () => disconnect.mutate(wa.id) },
-              ])
-            }
-          />
+          {wa.managed ? (
+            <Text className="text-xs text-slate-500">Set up by your administrator</Text>
+          ) : (
+            <Btn
+              label={disconnect.isPending ? 'Disconnecting…' : 'Disconnect WhatsApp'}
+              variant="danger"
+              icon={Trash2}
+              disabled={disconnect.isPending}
+              onPress={() =>
+                Alert.alert('Disconnect WhatsApp', `Disconnect ${wa.account}? Messages from it will stop being accepted. You can connect it again later.`, [
+                  { text: 'Cancel', style: 'cancel' },
+                  { text: 'Disconnect', style: 'destructive', onPress: () => disconnect.mutate(wa.id) },
+                ])
+              }
+            />
+          )}
         </View>
       ) : (
         <View className="mt-3 gap-3">

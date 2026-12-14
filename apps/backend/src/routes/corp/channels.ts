@@ -5,6 +5,7 @@ import { HttpError, parse, requireOrg, wrap } from '../../lib';
 import { audit, clientIp } from '../../audit';
 import { createLinkCode } from '../../channels/linking';
 import { mask } from '../../channels/linking';
+import { ensureDemoIdentityForMember, isDemoIdentity } from '../../channels/demoAuth';
 import { simulatorEnabled } from '../../channels/types';
 import { linkMessage, whatsappBusinessNumber, whatsappLinkUrl } from '../../channels/whatsappNumber';
 
@@ -17,11 +18,12 @@ channels.get(
   '/corp/channels',
   requireOrg,
   wrap(async (req, res) => {
+    await ensureDemoIdentityForMember(req.ctx.memberId!);
     const rows = await prisma.channelIdentity.findMany({
       where: { organizationId: req.ctx.orgId, memberId: req.ctx.memberId },
       orderBy: { createdAt: 'asc' },
     });
-    res.json(rows.map((r) => ({ id: r.id, channel: r.channel, account: mask(r.externalId), verifiedAt: r.verifiedAt })));
+    res.json(rows.map((r) => ({ id: r.id, channel: r.channel, account: mask(r.externalId), verifiedAt: r.verifiedAt, managed: isDemoIdentity(r.externalId) })));
   }),
 );
 
@@ -55,6 +57,7 @@ channels.delete(
     await prisma.$transaction(async (tx) => {
       const row = await tx.channelIdentity.findFirst({ where: { id: req.params.id, organizationId: orgId, memberId: req.ctx.memberId! } });
       if (!row) throw new HttpError(404, 'Linked account not found');
+      if (isDemoIdentity(row.externalId)) throw new HttpError(409, 'This number is set up by your administrator and cannot be disconnected here');
       await tx.channelIdentity.delete({ where: { id: row.id } });
       await tx.conversationState.deleteMany({ where: { memberId: row.memberId, channel: row.channel } });
       await audit(tx, {

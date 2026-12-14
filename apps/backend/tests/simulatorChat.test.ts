@@ -74,7 +74,7 @@ describe('the in-app test chat (simulated; same pipeline as WhatsApp)', () => {
 
   it('a receipt photo is acknowledged, then shown as a card with Confirm, Edit and Cancel, all labelled as test messages', async () => {
     const out = await photo(emp, png(receiptJson({ merchant: 'ABC Restaurant', amountMinor: 84000, invoice: 'INV-1042', tax: 4000 })));
-    assert.equal(out[0].text, 'Receipt received. I am extracting your expense details.');
+    assert.equal(out[0].text, 'Receipt received. Extracting your expense details...');
     const c = card(out);
     assert.match(c.text!, /ABC Restaurant/);
     assert.match(c.text!, /₹840\.00/);

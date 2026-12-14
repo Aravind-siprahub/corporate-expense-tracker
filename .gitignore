@@ -69,3 +69,5 @@ Thumbs.db
 
 # Local dev files (dummy account passwords etc.)
 .local/
+.backend-dev.log
+.ngrok.log

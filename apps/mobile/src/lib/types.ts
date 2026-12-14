@@ -297,6 +297,8 @@ export interface LinkedChannel {
   channel: 'WHATSAPP' | 'SLACK' | 'EMAIL' | 'CONSOLE';
   account: string;
   verifiedAt: string;
+  /** Set up by the administrator (POC demo number): the app shows it as connected and offers no Disconnect. */
+  managed?: boolean;
 }
 
 export interface AiAccuracy {
