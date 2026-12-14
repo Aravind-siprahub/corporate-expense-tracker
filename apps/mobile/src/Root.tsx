@@ -38,6 +38,7 @@ import { ApprovalsScreen } from './screens/ApprovalsScreen';
 import { ReimbursementsScreen } from './screens/ReimbursementsScreen';
 import { ReportsScreen } from './screens/ReportsScreen';
 import { AuditLogScreen } from './screens/AuditLogScreen';
+import { NotificationsScreen } from './screens/NotificationsScreen';
 import { PoliciesScreen } from './screens/PoliciesScreen';
 import { AccountsScreen } from './screens/AccountsScreen';
 import { PeopleScreen } from './screens/PeopleScreen';
@@ -194,6 +195,11 @@ function Main() {
               : 'Add Expense',
             presentation: 'modal',
           })}
+        />
+        <Stack.Screen
+          name="Notifications"
+          component={NotificationsScreen}
+          options={{ title: 'Notifications' }}
         />
         <Stack.Screen
           name="ExpenseDetail"

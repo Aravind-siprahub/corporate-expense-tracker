@@ -29,6 +29,8 @@ import { receipts } from './routes/corp/receipts';
 import { reimbursements } from './routes/corp/reimbursements';
 import { reports } from './routes/corp/reports';
 import { auditRoutes } from './routes/corp/auditRoutes';
+import { notifications } from './routes/corp/notifications';
+import { startApprovalReminders } from './notifications';
 
 // Exported so the automated tests can start the app on a random port.
 export const app = express();
@@ -98,7 +100,7 @@ app.get('/', (_req, res) => {
   res.json({ ok: true, service: 'corporate-expense-tracker-api', commit: process.env.RENDER_GIT_COMMIT?.slice(0, 7) ?? null });
 });
 
-app.use(auth, organization, employees, expenses, accounts, policies, approvals, receipts, reimbursements, reports, auditRoutes, aiStats, channels, dev, simulator);
+app.use(auth, organization, employees, expenses, accounts, policies, approvals, receipts, reimbursements, reports, auditRoutes, notifications, aiStats, channels, dev, simulator);
 
 app.use((_req, _res, next) => next(new HttpError(404, 'Not found')));
 
@@ -126,5 +128,6 @@ if (require.main === module) {
   // One process works through the queue of chat messages. (A single worker keeps each person's messages in order.)
   startWorker();
   startRetentionJob();
+  startApprovalReminders();
   startEmailPoller(ingestMessage); // only runs when EMAIL_INBOX and the Entra settings are set
 }

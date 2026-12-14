@@ -162,6 +162,7 @@ model Organization {
   violations      PolicyViolation[]
   receipts        Receipt[]
   reimbursements  Reimbursement[]
+  notifications   Notification[]
   channelIdentities ChannelIdentity[]
 }
 
@@ -184,11 +185,31 @@ model OrgMember {
   assignedExpenses Expense[]  @relation("ExpenseApprover")
   uploadedReceipts Receipt[]  @relation("ReceiptUploader")
   recordedReimbursements Reimbursement[] @relation("ReimbursementRecorder")
+  notifications Notification[]
   channelIdentities ChannelIdentity[]
 
   @@unique([organizationId, userId])
   @@index([organizationId, managerId])
   @@index([userId])
+}
+
+model Notification {
+  id             String       @id @default(cuid())
+  organizationId String
+  memberId       String
+  type           String
+  title          String
+  body           String
+  expenseId      String?
+  readAt         DateTime?
+  createdAt      DateTime     @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  member         OrgMember    @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  expense        Expense?     @relation(fields: [expenseId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, memberId, createdAt, id])
+  @@index([organizationId, memberId, readAt])
+  @@index([expenseId])
 }
 
 model EmployeeInvite {
@@ -279,6 +300,7 @@ model Expense {
   violations       PolicyViolation[]
   receipts         Receipt[]
   reimbursement    Reimbursement?
+  notifications    Notification[]
 
   @@unique([organizationId, sourceChannel, sourceMessageId])
   @@index([organizationId, status])

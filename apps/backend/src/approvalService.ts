@@ -8,6 +8,7 @@ import { WEB_URL, sendMail } from './mail';
 import { notifyChat, notifyExpense } from './channels/notify';
 import { approvedText, autoApprovedText, clarificationMessage, expenseRef, rejectedText } from './pipeline/interactive';
 import { inr, type Evaluation } from './policyEngine';
+import { notifyInApp } from './notifications';
 
 type Tx = Prisma.TransactionClient;
 
@@ -43,6 +44,8 @@ export async function applyRouting(
       data: { status: 'APPROVED', approverId: null },
     });
     if (r.count) {
+      const expense = await tx.expense.findUniqueOrThrow({ where: { id: a.expenseId } });
+      await notifyInApp(tx, expense, [a.submitterId], 'APPROVED');
       await tx.approval.create({
         data: {
           organizationId: a.orgId,
@@ -68,7 +71,11 @@ export async function applyRouting(
   }
 
   const approverId = plan.kind === 'MANAGER' ? plan.approverId : null;
-  await tx.expense.update({ where: { id: a.expenseId }, data: { approverId } });
+  const expense = await tx.expense.update({ where: { id: a.expenseId }, data: { approverId } });
+  const recipients = approverId
+    ? [approverId]
+    : memberRows.filter((m) => m.active && m.role === 'FINANCE_ADMIN' && m.id !== a.submitterId).map((m) => m.id);
+  await notifyInApp(tx, expense, recipients, 'ROUTED');
   await audit(tx, {
     orgId: a.orgId,
     actorId: a.actorId,

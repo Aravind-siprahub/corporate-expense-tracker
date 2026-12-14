@@ -8,6 +8,7 @@ import {
 } from '@repo/validators';
 import { HttpError, parse, requireOrg, requireRole, wrap } from '../../lib';
 import { audit, clientIp } from '../../audit';
+import { notifyInApp } from '../../notifications';
 import { visibleMemberIds } from '../../rbac';
 import { dayString, toDate, todayIn } from '../../expenseService';
 import { expenseRef, reimbursedText } from '../../pipeline/interactive';
@@ -364,6 +365,7 @@ reimbursements.post(
         ip: clientIp(req),
       });
 
+      await notifyInApp(tx, fresh, [fresh.submitterId], 'REIMBURSED');
       return tx.expense.findUniqueOrThrow({
         where: { id: current.id },
         include: rowInclude,

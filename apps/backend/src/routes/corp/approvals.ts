@@ -6,6 +6,7 @@ import { HttpError, parse, requireOrg, requireRole, wrap } from '../../lib';
 import { audit, clientIp } from '../../audit';
 import { canDecide } from '../../approvalRouting';
 import { notifyDecision } from '../../approvalService';
+import { notifyInApp } from '../../notifications';
 
 export const approvals = Router();
 
@@ -133,6 +134,7 @@ approvals.post(
         data: { status: STATUS_AFTER[body.decision] },
       });
       if (!r.count) throw new HttpError(409, 'Someone else has already decided this expense');
+      await notifyInApp(tx, e, [e.submitterId], body.decision);
       await tx.approval.create({
         data: {
           organizationId: orgId,

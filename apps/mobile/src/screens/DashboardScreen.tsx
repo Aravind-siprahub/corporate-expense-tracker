@@ -4,6 +4,7 @@ import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { useQuery } from '@tanstack/react-query';
 import {
   AlertTriangle,
+  Bell,
   Building2,
   Camera,
   CheckSquare,
@@ -22,6 +23,7 @@ import {
   type OrgProfile,
 } from '../lib/types';
 import { StatusBadge } from '../CorpWidgets';
+import type { NotificationPage } from './NotificationsScreen';
 import {
   Btn,
   EmptyState,
@@ -81,6 +83,7 @@ export function DashboardScreen() {
   const me = useMe();
   const live = useLiveRefetch();
   const m = me.data?.organization;
+  const hasOrganization = !!m;
   const isApprover = m?.role === 'MANAGER' || m?.role === 'FINANCE_ADMIN';
 
   const org = useQuery({
@@ -114,13 +117,21 @@ export function DashboardScreen() {
   const { refetch: refetchRecent } = recent;
   const { refetch: refetchUnconfirmed } = unconfirmed;
   const { refetch: refetchApprovals } = approvals;
+  const { data: notificationPage, refetch: refetchNotifications } = useQuery({
+    queryKey: ['notifications', 'badge'],
+    queryFn: () => api<NotificationPage>('GET', '/corp/notifications?limit=1'),
+    refetchInterval: live,
+    enabled: hasOrganization,
+  });
+  const unread = notificationPage?.unreadCount ?? 0;
   useFocusEffect(
     useCallback(() => {
       void refetchOrg();
       void refetchRecent();
       void refetchUnconfirmed();
       if (isApprover) void refetchApprovals();
-    }, [isApprover, refetchOrg, refetchRecent, refetchUnconfirmed, refetchApprovals]),
+      if (hasOrganization) void refetchNotifications();
+    }, [hasOrganization, isApprover, refetchOrg, refetchRecent, refetchUnconfirmed, refetchApprovals, refetchNotifications]),
   );
 
   const waitingToConfirm = unconfirmed.data?.items ?? [];
@@ -133,11 +144,27 @@ export function DashboardScreen() {
         void recent.refetch();
         void unconfirmed.refetch();
         if (isApprover) void approvals.refetch();
+        if (m) void refetchNotifications();
       }}
       refreshing={org.isRefetching || recent.isRefetching}
     >
       <PageHeader
         title={`Hello, ${me.data?.user.name ?? ''}`}
+        action={m ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Notifications, ${unread} unread`}
+            className="relative h-12 w-12 items-center justify-center rounded-full border border-slate-200 bg-white"
+            onPress={() => nav.navigate('Notifications')}
+          >
+            <Bell size={22} color={colors.muted} />
+            {unread > 0 && (
+              <Text className="absolute -right-1 -top-1 rounded-full bg-indigo-700 px-1.5 text-xs font-bold text-white">
+                {unread > 99 ? '99+' : unread}
+              </Text>
+            )}
+          </Pressable>
+        ) : undefined}
         subtitle={m ? `${ROLE_LABEL[m.role]} · ${m.name}` : undefined}
       />
 
