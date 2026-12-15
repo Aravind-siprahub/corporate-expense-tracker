@@ -1,25 +1,68 @@
 import { Router } from 'express';
+import { z } from 'zod';
 import prisma from '@repo/db';
 import type { Prisma } from '@repo/db';
 import { ApprovalQueueQuerySchema, DecisionSchema } from '@repo/validators';
 import { HttpError, parse, requireOrg, requireRole, wrap } from '../../lib';
 import { audit, clientIp } from '../../audit';
-import { canDecide } from '../../approvalRouting';
-import { notifyDecision } from '../../approvalService';
-import { notifyInApp } from '../../notifications';
+import { approvalStage, canDecide, decisionStatus } from '../../approvalRouting';
+import { notifyDecision, notifyRouted } from '../../approvalService';
+import { approvalReminderCutoff, notifyFinanceReview, notifyInApp } from '../../notifications';
 
 export const approvals = Router();
 
-const STATUS_AFTER = { APPROVED: 'APPROVED', REJECTED: 'REJECTED', NEEDS_CLARIFICATION: 'NEEDS_CLARIFICATION' } as const;
 const ACTION = {
   APPROVED: 'expense.approved',
   REJECTED: 'expense.rejected',
   NEEDS_CLARIFICATION: 'expense.clarification_requested',
 } as const;
 
+const AssignReviewerSchema = z.object({ memberId: z.string().min(1).max(80) }).strict();
+
+approvals.post(
+  '/corp/approvals/:expenseId/assign-reviewer',
+  requireOrg,
+  requireRole('FINANCE_ADMIN'),
+  wrap(async (req, res) => {
+    const { memberId } = parse<z.infer<typeof AssignReviewerSchema>>(AssignReviewerSchema, req.body);
+    const orgId = req.ctx.orgId!;
+    await prisma.$transaction(async (tx) => {
+      const expense = await tx.expense.findFirst({ where: { id: req.params.expenseId, organizationId: orgId }, include: { submitter: true } });
+      if (!expense) throw new HttpError(404, 'Expense not found');
+      const stage = approvalStage(expense.status, expense.submitter.role);
+      if (!stage) throw new HttpError(409, 'Only pending expenses can be reassigned');
+      const role = stage === 'PENDING_MANAGER_APPROVAL' ? 'MANAGER' : 'FINANCE_ADMIN';
+      if (memberId === expense.submitterId) throw new HttpError(400, 'The submitter cannot review their own expense');
+      const reviewer = await tx.orgMember.findFirst({
+        where: { id: memberId, organizationId: orgId, active: true, role },
+        select: { id: true, user: { select: { name: true } } },
+      });
+      if (!reviewer) throw new HttpError(400, `Choose an active ${role === 'MANAGER' ? 'manager' : 'finance admin'} from your organisation`);
+      if (expense.approverId === reviewer.id) return;
+      const updated = await tx.expense.updateMany({
+        where: { id: expense.id, organizationId: orgId, status: expense.status, approverId: expense.approverId, updatedAt: expense.updatedAt },
+        data: { approverId: reviewer.id },
+      });
+      if (!updated.count) throw new HttpError(409, 'This expense changed. Reload it and try again.');
+      await notifyInApp(tx, expense, [reviewer.id], 'ROUTED');
+      await audit(tx, {
+        orgId,
+        actorId: req.ctx.memberId,
+        action: 'expense.reviewer_assigned',
+        entityType: 'Expense',
+        entityId: expense.id,
+        before: { approverId: expense.approverId },
+        after: { approverId: reviewer.id, reviewerName: reviewer.user.name, stage, actorRole: req.ctx.role },
+        ip: clientIp(req),
+      });
+    });
+    res.status(204).end();
+  }),
+);
+
 const itemInclude = {
   submitter: { include: { user: { select: { name: true } } } },
-  violations: { select: { severity: true } },
+  violations: { where: { waivedAt: null }, select: { severity: true } },
 } as const;
 type ItemRow = Prisma.ExpenseGetPayload<{ include: typeof itemInclude }>;
 
@@ -42,9 +85,37 @@ const item = (e: ItemRow) => ({
         : null,
 });
 
+async function pendingApprovalWhere(orgId: string, reviewerId: string, role: 'MANAGER' | 'FINANCE_ADMIN'): Promise<Prisma.ExpenseWhereInput> {
+  const [schema] = await prisma.$queryRaw<{ managerStage: boolean; financeStage: boolean }[]>`
+    SELECT
+      EXISTS (SELECT 1 FROM pg_enum WHERE enumtypid = '"ExpenseStatus"'::regtype AND enumlabel = 'PENDING_MANAGER_APPROVAL') AS "managerStage",
+      EXISTS (SELECT 1 FROM pg_enum WHERE enumtypid = '"ExpenseStatus"'::regtype AND enumlabel = 'PENDING_FINANCE_APPROVAL') AS "financeStage"
+  `;
+  const where = { organizationId: orgId, submitterId: { not: reviewerId } };
+  if (role === 'MANAGER') {
+    return {
+      ...where,
+      approverId: reviewerId,
+      OR: [
+        { status: 'PENDING_APPROVAL', submitter: { role: 'EMPLOYEE' } },
+        ...(schema?.managerStage ? [{ status: 'PENDING_MANAGER_APPROVAL' as const }] : []),
+      ],
+    };
+  }
+  return {
+    ...where,
+    AND: [
+      { OR: [{ approverId: null }, { approverId: reviewerId }] },
+      { OR: [
+        { status: 'PENDING_APPROVAL', submitter: { role: { not: 'EMPLOYEE' } } },
+        ...(schema?.financeStage ? [{ status: 'PENDING_FINANCE_APPROVAL' as const }] : []),
+      ] },
+    ],
+  };
+}
+
 // ── The queue ───────────────────────────────────────────────────────────────
-// view=pending: what is waiting for me, oldest first. Managers see what was routed to them or belongs to their
-// direct reports; finance admins see everything waiting (except their own expenses, which they cannot approve).
+// view=pending: only expenses the caller can act on, with newest submissions first for managers.
 // view=decided: what I have decided myself, newest first.
 approvals.get(
   '/corp/approvals',
@@ -78,23 +149,29 @@ approvals.get(
       return;
     }
 
-    const where: Prisma.ExpenseWhereInput = {
-      organizationId: orgId,
-      status: 'PENDING_APPROVAL',
-      submitterId: { not: me },
-      ...(req.ctx.role === 'MANAGER' ? { OR: [{ approverId: me }, { submitter: { managerId: me } }] } : {}),
-    };
+    const reviewerRole = req.ctx.role === 'MANAGER' ? 'MANAGER' : 'FINANCE_ADMIN';
+    const where = await pendingApprovalWhere(orgId, me, reviewerRole);
+    const orderBy: Prisma.ExpenseOrderByWithRelationInput[] = req.ctx.role === 'MANAGER'
+      ? [{ submittedAt: { sort: 'desc', nulls: 'last' } }, { createdAt: 'desc' }, { id: 'desc' }]
+      : [{ submittedAt: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }];
     const [total, rows] = await Promise.all([
       prisma.expense.count({ where }),
       prisma.expense.findMany({
         where,
         include: itemInclude,
-        orderBy: [{ submittedAt: 'asc' }, { createdAt: 'asc' }],
+        orderBy,
         skip: (q.page - 1) * q.limit,
         take: q.limit,
       }),
     ]);
-    res.json({ items: rows.map(item), page: q.page, limit: q.limit, total });
+    const cutoff = approvalReminderCutoff();
+    res.json({
+      items: rows.map((expense) => ({
+        ...item(expense),
+        overdue: expense.submittedAt != null && expense.submittedAt < cutoff,
+      })),
+      page: q.page, limit: q.limit, total,
+    });
   }),
 );
 
@@ -106,35 +183,48 @@ approvals.post(
   requireOrg,
   requireRole('MANAGER', 'FINANCE_ADMIN'),
   wrap(async (req, res) => {
-    const body = parse<{ decision: keyof typeof STATUS_AFTER; comment?: string }>(DecisionSchema, req.body);
+    const body = parse<{ decision: keyof typeof ACTION; comment?: string }>(DecisionSchema, req.body);
     const orgId = req.ctx.orgId!;
     const me = req.ctx.memberId!;
 
-    const updated = await prisma.$transaction(async (tx) => {
+    const { updated, handedToFinance, reviewerName } = await prisma.$transaction(async (tx) => {
+      const reviewer = await tx.orgMember.findFirst({
+        where: { id: me, organizationId: orgId, active: true, role: req.ctx.role },
+        select: { role: true, user: { select: { name: true } } },
+      });
+      if (!reviewer) throw new HttpError(403, 'Your review permissions have changed. Refresh and try again.');
       const e = await tx.expense.findFirst({
         where: { id: req.params.expenseId, organizationId: orgId },
-        include: { submitter: true },
+        include: { submitter: true, receipts: { take: 1, select: { id: true } } },
       });
       if (!e) throw new HttpError(404, 'Expense not found');
+      const stage = approvalStage(e.status, e.submitter.role);
+      if (e.submitterId === me) throw new HttpError(403, 'You cannot approve your own expense');
+      if (!stage) throw new HttpError(409, 'This expense is not waiting for approval');
       const check = canDecide({
-        actor: { id: me, role: req.ctx.role! },
+        actor: { id: me, role: reviewer.role },
         submitterId: e.submitterId,
-        submitterManagerId: e.submitter.managerId,
+        stage,
         approverId: e.approverId,
       });
       if (!check.ok) {
-        if (check.reason === 'SELF') throw new HttpError(403, 'You cannot approve your own expense');
-        throw new HttpError(404, 'Expense not found'); // a manager who has nothing to do with it should not learn it exists
+        if (reviewer.role === 'FINANCE_ADMIN') {
+          if (stage === 'PENDING_MANAGER_APPROVAL') throw new HttpError(403, 'This expense must be decided by the assigned manager');
+          throw new HttpError(403, 'This expense is assigned to another finance reviewer');
+        }
+        throw new HttpError(404, 'Expense not found');
       }
-      if (e.status !== 'PENDING_APPROVAL') throw new HttpError(409, 'This expense is not waiting for approval');
+      const status = decisionStatus(body.decision, check.tier, e.receipts.length > 0);
+      const handedToFinance = status === 'PENDING_FINANCE_APPROVAL';
 
       // The status guard makes two people deciding at the same moment safe: only the first one wins.
       const r = await tx.expense.updateMany({
-        where: { id: e.id, organizationId: orgId, status: 'PENDING_APPROVAL' },
-        data: { status: STATUS_AFTER[body.decision] },
+        where: { id: e.id, organizationId: orgId, status: e.status, approverId: e.approverId, updatedAt: e.updatedAt },
+        data: { status, approverId: null },
       });
       if (!r.count) throw new HttpError(409, 'Someone else has already decided this expense');
-      await notifyInApp(tx, e, [e.submitterId], body.decision);
+      await notifyInApp(tx, e, [e.submitterId], handedToFinance ? 'MANAGER_APPROVED' : body.decision);
+      if (handedToFinance) await notifyFinanceReview(tx, e, 'FINANCE_REVIEW');
       await tx.approval.create({
         data: {
           organizationId: orgId,
@@ -148,18 +238,22 @@ approvals.post(
       await audit(tx, {
         orgId,
         actorId: me,
-        action: ACTION[body.decision],
+        action: handedToFinance ? 'expense.manager_approved' : ACTION[body.decision],
         entityType: 'Expense',
         entityId: e.id,
-        before: { status: 'PENDING_APPROVAL' },
-        after: { status: STATUS_AFTER[body.decision], tier: check.tier, comment: body.comment || null },
+        before: { status: e.status },
+        after: { status, tier: check.tier, actorRole: reviewer.role, comment: body.comment || null },
         ip: clientIp(req),
       });
-      return tx.expense.findUniqueOrThrow({ where: { id: e.id } });
+      const updated = await tx.expense.findUniqueOrThrow({ where: { id: e.id } });
+      return { updated, handedToFinance, reviewerName: reviewer.user.name };
     });
 
-    const who = await prisma.user.findUniqueOrThrow({ where: { id: req.ctx.userId }, select: { name: true } });
-    void notifyDecision(orgId, updated.id, body.decision, body.comment || null, who.name);
+    if (handedToFinance) {
+      void notifyRouted(orgId, updated.id, { kind: 'FINANCE' }, false);
+    } else {
+      void notifyDecision(orgId, updated.id, body.decision, body.comment || null, reviewerName);
+    }
     res.json({ id: updated.id, status: updated.status });
   }),
 );

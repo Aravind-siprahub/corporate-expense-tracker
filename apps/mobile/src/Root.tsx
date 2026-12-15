@@ -15,7 +15,6 @@ import {
 } from 'lucide-react-native';
 import { useSession } from './session';
 import {
-  ConnectionBanner,
   UpdatingIndicator,
   colors,
   navShadow,
@@ -114,6 +113,7 @@ function Tabs() {
         component={Empty}
         options={{
           tabBarLabel: '',
+          tabBarAccessibilityLabel: 'Add expense',
           tabBarIcon: () => (
             <View
               style={{
@@ -299,7 +299,6 @@ export function Root() {
   return (
     <View style={{ flex: 1 }}>
       {body}
-      <ConnectionBanner />
       <UpdatingIndicator />
       <StatusBar style="dark" />
     </View>

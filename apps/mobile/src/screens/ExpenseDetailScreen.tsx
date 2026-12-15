@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Alert, Text, View } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -23,11 +23,15 @@ import {
   EDITABLE_STATUSES,
   PAYMENT_LABEL,
   timelineNote,
+  type ApprovalQueuePage,
   type ExpenseDetail,
+  type ExpenseStatus,
+  type Person,
 } from '../lib/types';
 import { DuplicateNotice, ReceiptPreview, StatusBadge, ViolationList, Badge } from '../CorpWidgets';
 import {
   Btn,
+  Chip,
   Field,
   Loading,
   Notice,
@@ -48,6 +52,31 @@ const DECISION_COLOR = {
   NEEDS_CLARIFICATION: 'text-amber-700',
 } as const;
 
+function WaiverForm({ id, onDone }: { id: string; onDone: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  const waiver = useMutation({
+    mutationFn: () => api('POST', `/corp/violations/${id}/waive`, { reason: reason.trim() }),
+    onSuccess: () => {
+      setOpen(false);
+      setReason('');
+      onDone();
+    },
+  });
+  return (
+    <View className="mt-2 gap-2">
+      {open ? (
+        <>
+          <Field label="Waiver reason" value={reason} onChangeText={setReason} maxLength={500} multiline />
+          <Notice error={waiver.error} />
+          <Btn label="Confirm waiver" onPress={() => waiver.mutate()} disabled={reason.trim().length < 3 || waiver.isPending} />
+          <Btn label="Cancel" variant="ghost" disabled={waiver.isPending} onPress={() => setOpen(false)} />
+        </>
+      ) : <Btn label="Waive violation" variant="ghost" onPress={() => setOpen(true)} />}
+    </View>
+  );
+}
+
 function DetailRow({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
   return (
     <View className="flex-row items-start justify-between gap-4 py-1.5">
@@ -59,19 +88,59 @@ function DetailRow({ label, value, mono }: { label: string; value: string; mono?
   );
 }
 
-function DecisionPanel({ expenseId, onDone }: { expenseId: string; onDone: () => void }) {
+function ReviewerPicker({ expense, onSaved }: { expense: ExpenseDetail; onSaved: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [selected, setSelected] = useState<string | null>(null);
+  const people = useQuery({
+    queryKey: ['people'],
+    queryFn: () => api<Person[]>('GET', '/corp/employees'),
+    enabled: open,
+  });
+  const assign = useMutation({
+    mutationFn: (memberId: string) => api('POST', `/corp/approvals/${expense.id}/assign-reviewer`, { memberId }),
+    onSuccess: () => { setOpen(false); setSelected(null); onSaved(); },
+  });
+  const eligible = people.data?.filter((person) =>
+    person.active && person.id !== expense.submitter.id &&
+      person.role === (expense.approvalStage === 'PENDING_MANAGER_APPROVAL' ? 'MANAGER' : 'FINANCE_ADMIN'),
+  );
+  return (
+    <View className="gap-2">
+      <Btn label={open ? 'Close reviewer selection' : 'Assign reviewer'} variant="ghost" disabled={assign.isPending}
+        onPress={() => { assign.reset(); setOpen(!open); }} />
+      {assign.isSuccess && <Notice tone="success" onDismiss={assign.reset}>Reviewer assigned.</Notice>}
+      {open && <>
+        <Notice error={assign.error} />
+        <Notice error={people.error} onRetry={() => void people.refetch()} retrying={people.isFetching} />
+        {people.isPending && <Loading />}
+        {eligible?.length === 0 && <Text className="text-sm text-slate-600">No eligible reviewer is available.</Text>}
+        <View className="flex-row flex-wrap gap-2">
+          {eligible?.map((person) => (
+            <Chip key={person.id} label={person.name} active={selected === person.id} onPress={() => {
+              if (!assign.isPending) setSelected(person.id);
+            }} />
+          ))}
+        </View>
+        {eligible && eligible.length > 0 && <Btn label={assign.isPending ? 'Assigning…' : 'Confirm reviewer'}
+          disabled={!selected || assign.isPending} onPress={() => selected && assign.mutate(selected)} />}
+      </>}
+    </View>
+  );
+}
+
+function DecisionPanel({ expenseId, sendToFinance, onDone }: { expenseId: string; sendToFinance: boolean; onDone: (status: ExpenseStatus) => Promise<void> }) {
   const [comment, setComment] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
 
   const decide = useMutation({
     mutationFn: (decision: 'APPROVED' | 'REJECTED' | 'NEEDS_CLARIFICATION') =>
-      api('POST', `/corp/approvals/${expenseId}/decision`, {
+      api<{ id: string; status: ExpenseStatus }>('POST', `/corp/approvals/${expenseId}/decision`, {
         decision,
         ...(comment.trim() ? { comment: comment.trim() } : {}),
       }),
-    onSuccess: () => {
+    onSuccess: ({ status }) => {
       setComment('');
-      onDone();
+      return onDone(status);
     },
   });
 
@@ -91,14 +160,14 @@ function DecisionPanel({ expenseId, onDone }: { expenseId: string; onDone: () =>
         <Field
           label="Comment (needed to reject or ask a question)"
           value={comment}
-          onChangeText={setComment}
+          onChangeText={(value) => { setComment(value); setLocalError(null); }}
           placeholder="Add a note or question…"
           maxLength={500}
           multiline
         />
         <View className="gap-2">
           <Btn
-            label="Approve"
+            label={sendToFinance ? 'Approve and send to finance' : 'Approve'}
             icon={CheckCircle2}
             disabled={decide.isPending}
             onPress={() => go('APPROVED')}
@@ -149,9 +218,50 @@ export function ExpenseDetailScreen() {
     qc.invalidateQueries({ queryKey: ['reimbursements'] });
   };
 
+  const applyDecision = async (status: ExpenseStatus) => {
+    const detailKey = ['expense', id];
+    await Promise.all([
+      qc.cancelQueries({ queryKey: detailKey }),
+      qc.cancelQueries({ queryKey: ['approvals'] }),
+    ]);
+    qc.setQueryData<ExpenseDetail>(detailKey, (expense) => expense && ({
+      ...expense,
+      status,
+      approvalStage: status === 'PENDING_FINANCE_APPROVAL' ? status : null,
+      canDecide: false,
+      canWaiveViolations: false,
+      waitingFor: status === 'PENDING_FINANCE_APPROVAL' ? 'The finance team' : null,
+      noEligibleApprover: false,
+      canRetryManagerReceipt: false,
+    }));
+    qc.setQueryData<ApprovalQueuePage>(['approvals', 'pending'], (page) => {
+      if (!page?.items.some((expense) => expense.id === id)) return page;
+      return {
+        ...page,
+        items: page.items.filter((expense) => expense.id !== id),
+        total: Math.max(0, page.total - 1),
+      };
+    });
+    done();
+    void qc.invalidateQueries({ queryKey: ['reports'] });
+  };
+
   const submit = useMutation({
-    mutationFn: () => api('POST', `/corp/expenses/${id}/submit`),
-    onSuccess: done,
+    mutationFn: () => api<{ status: ExpenseStatus }>('POST', `/corp/expenses/${id}/submit`),
+    onSuccess: ({ status }) => status === 'APPROVED' ? applyDecision(status) : done(),
+  });
+  const { mutate: submitExpense } = submit;
+  const attemptedReceipt = useRef<string | null>(null);
+  const isPendingManagerReceipt = q.data?.canRetryManagerReceipt;
+  useEffect(() => {
+    if (!isPendingManagerReceipt || attemptedReceipt.current === id) return;
+    attemptedReceipt.current = id;
+    submitExpense();
+  }, [id, isPendingManagerReceipt, submitExpense]);
+
+  const recheck = useMutation({
+    mutationFn: () => api<{ status: ExpenseStatus }>('POST', `/corp/expenses/${id}/recheck-approval`),
+    onSuccess: ({ status }) => applyDecision(status),
   });
 
   const withdraw = useMutation({
@@ -175,16 +285,17 @@ export function ExpenseDetailScreen() {
     );
   }
 
-  if (q.error || !q.data) {
+  if (!q.data) {
     return (
       <Screen title="Expense">
-        <Notice error={q.error} />
+        <Notice error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />
         <Btn label="Back" variant="ghost" onPress={() => nav.goBack()} />
       </Screen>
     );
   }
 
   const e = q.data;
+  const managerStage = e.approvalStage === 'PENDING_MANAGER_APPROVAL';
   const mine = e.submitter.id === me.data?.organization?.memberId;
   const hasTax =
     e.taxTotalMinor != null ||
@@ -211,7 +322,9 @@ export function ExpenseDetailScreen() {
       subtitle={`${dayLabel(e.expenseDate)}${mine ? '' : ` · submitted by ${e.submitter.name}`}`}
       action={
         <View className="items-end gap-1">
-          <StatusBadge status={e.status} />
+          {isPendingManagerReceipt && submit.isPending
+            ? <Badge label="Checking receipt" tone="blue" />
+            : <StatusBadge status={e.status} />}
           {e.status === 'APPROVED' && (
             <Badge
               label={
@@ -227,6 +340,7 @@ export function ExpenseDetailScreen() {
       onRefresh={() => q.refetch()}
       refreshing={q.isRefetching}
     >
+      <Notice error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />
       <Notice
         error={
           (submitViolations ? null : submit.error) ??
@@ -281,8 +395,8 @@ export function ExpenseDetailScreen() {
                   disabled={withdraw.isPending}
                   onPress={() =>
                     Alert.alert(
-                      'Withdraw expense',
-                      'Withdraw this expense? It will no longer be reviewed.',
+                      'Withdraw expense?',
+                      'This expense will no longer be reviewed.',
                       [
                         { text: 'Cancel', style: 'cancel' },
                         {
@@ -305,8 +419,8 @@ export function ExpenseDetailScreen() {
                   disabled={remove.isPending}
                   onPress={() =>
                     Alert.alert(
-                      'Delete draft',
-                      'Delete this draft? This cannot be undone.',
+                      'Delete draft?',
+                      'This permanently deletes the draft.',
                       [
                         { text: 'Cancel', style: 'cancel' },
                         {
@@ -324,18 +438,30 @@ export function ExpenseDetailScreen() {
         </View>
       )}
 
-      {e.status === 'PENDING_APPROVAL' && (
-        <View className="rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-2.5">
+      {e.approvalStage && (
+        <View className="gap-2 rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-2.5">
           <Text className="text-xs text-blue-900">
-            Waiting for <Text className="font-semibold">{e.waitingFor}</Text> to decide.
             {e.noEligibleApprover
-              ? ' No one can approve this yet: a second finance admin or a manager above you is needed.'
-              : ''}
+              ? managerStage ? 'A finance admin needs to assign an active manager to review this expense.' : 'No eligible finance reviewer is currently available.'
+              : e.waitingFor
+                ? <>Waiting for <Text className="font-semibold">{e.waitingFor}</Text> to decide.</>
+                : 'This expense is waiting for an eligible reviewer.'}
+            {mine && me.data?.organization?.role === 'FINANCE_ADMIN' ? ' Finance admins cannot approve their own expenses.' : ''}
           </Text>
+          {!managerStage && e.noEligibleApprover && mine && me.data?.organization?.role === 'FINANCE_ADMIN' && (
+            <>
+              <Text className="text-xs text-blue-900">Recheck whether this expense qualifies for automatic approval under company policy.</Text>
+              <Notice error={recheck.error} />
+              <Btn label={recheck.isPending ? 'Checking…' : 'Recheck approval'} variant="ghost" disabled={recheck.isPending} onPress={() => recheck.mutate()} />
+            </>
+          )}
         </View>
       )}
 
-      {e.canDecide && <DecisionPanel expenseId={e.id} onDone={done} />}
+      {e.approvalStage && me.data?.organization?.role === 'FINANCE_ADMIN' && (
+        <ReviewerPicker expense={e} onSaved={done} />
+      )}
+      {e.canDecide && <DecisionPanel expenseId={e.id} sendToFinance={managerStage && !e.receipts?.length} onDone={applyDecision} />}
 
       <Panel title="Details" icon={Receipt} tone="purple">
         <View className="divide-y divide-slate-100">
@@ -445,7 +571,11 @@ export function ExpenseDetailScreen() {
                 ? 'A preview: the rules are checked again when you submit.'
                 : 'Checked when this was submitted, against the rule versions shown.'}
             </Text>
-            <ViolationList items={e.policyCheck.violations} />
+            <ViolationList items={e.policyCheck.violations} action={(v) =>
+              e.canWaiveViolations && v.id && !v.waivedAt && v.severity !== 'BLOCK'
+                ? <WaiverForm id={v.id} onDone={done} />
+                : null
+            } />
           </View>
         )}
       </Panel>

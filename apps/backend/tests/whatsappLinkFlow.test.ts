@@ -216,7 +216,7 @@ describe('chat commands added with the connect flow (simulator)', () => {
     assert.match(second, /Metro Taxi Service/);
     const rows = await t.prisma.expense.findMany({ where: { submitterId: emp.memberId, status: 'NEEDS_CONFIRMATION' } });
     assert.ok(rows.length >= 2, 'the first draft is kept, not lost');
-    assert.equal(await t.prisma.expense.count({ where: { submitterId: emp.memberId, status: { in: ['PENDING_APPROVAL', 'APPROVED'] } } }), 0, 'nothing was submitted without a YES');
+    assert.equal(await t.prisma.expense.count({ where: { submitterId: emp.memberId, status: { in: ['PENDING_MANAGER_APPROVAL', 'PENDING_FINANCE_APPROVAL', 'APPROVED'] } } }), 0, 'nothing was submitted without a YES');
     assert.match(await send('no'), /Cancelled/);
   });
 });

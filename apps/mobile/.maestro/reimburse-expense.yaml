@@ -1,0 +1,20 @@
+appId: com.corpexpense.tracker.mobile
+---
+- runFlow: sign-in.yaml
+- tapOn: "More"
+- tapOn: "Open Reimbursements"
+- scrollUntilVisible:
+    element: ${STAGING_MERCHANT}
+- assertVisible: ${STAGING_MERCHANT}
+- tapOn: "Mark reimbursed"
+- assertVisible: "${STAGING_MERCHANT} · .*"
+- tapOn: "Payment / UTR reference"
+- inputText: ${STAGING_PAYOUT_REFERENCE}
+- hideKeyboard
+- tapOn: "Confirm payout"
+- extendedWaitUntil:
+    notVisible: "Confirm payout"
+    timeout: 60000
+- tapOn: "Reimbursed.*"
+- scrollUntilVisible:
+    element: "UTR: ${STAGING_PAYOUT_REFERENCE}"

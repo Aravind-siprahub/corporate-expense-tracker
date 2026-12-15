@@ -283,7 +283,7 @@ export function decisionEmail(o: {
     REJECTED: { title: 'Your expense was rejected', verb: 'rejected' },
     NEEDS_CLARIFICATION: { title: 'Your expense needs more information', verb: 'sent back with a question' },
   }[o.decision];
-  const who = o.automatic ? 'automatically, because it is within company policy' : `by ${o.decidedBy ?? 'an approver'}`;
+  const who = o.automatic ? 'automatically' : `by ${o.decidedBy ?? 'an approver'}`;
   const subject = `${words.title}: ${o.merchant} ${o.amount}`;
   const html = layout({
     preheader: `${o.merchant}, ${o.amount}: ${words.verb}.`,

@@ -103,6 +103,8 @@ export const PASSWORD_PDF =
 
 const STATUS_NOW: Record<string, string> = {
   PENDING_APPROVAL: 'already submitted and is waiting for approval',
+  PENDING_MANAGER_APPROVAL: 'already submitted and is waiting for manager approval',
+  PENDING_FINANCE_APPROVAL: 'already submitted and is waiting for finance approval',
   APPROVED: 'already approved',
   REJECTED: 'already rejected',
   WITHDRAWN: 'already withdrawn',
@@ -244,7 +246,7 @@ export function blockedText(v: ViolationLine[]): string {
 // ── approval notices (sent when someone decides in the app) ─────────────────
 
 export const approvedText = (ref: string, amountMinor: number) => `✅ Expense approved\nExpense ID: ${ref}\nAmount: ${money(amountMinor)}\nStatus: Approved`;
-export const autoApprovedText = (ref: string, amountMinor: number) => `✅ Expense approved\nExpense ID: ${ref}\nAmount: ${money(amountMinor)}\nStatus: Approved automatically (within company policy)`;
+export const autoApprovedText = (ref: string, amountMinor: number) => `✅ Expense approved\nExpense ID: ${ref}\nAmount: ${money(amountMinor)}\nStatus: Approved automatically`;
 export const rejectedText = (ref: string, reason: string | null) => `❌ Expense rejected\nExpense ID: ${ref}\nReason: ${reason && reason.trim() ? reason.trim() : 'No reason was given.'}`;
 export const reimbursedText = (ref: string, amountMinor: number, paymentReference: string, reimbursedAt: string) =>
   `💸 Expense reimbursed\nExpense ID: ${ref}\nAmount: ${money(amountMinor)}\nDate: ${longDate(reimbursedAt)}\nReference: ${paymentReference}`;

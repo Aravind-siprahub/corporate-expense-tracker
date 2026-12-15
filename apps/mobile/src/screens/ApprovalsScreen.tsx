@@ -1,13 +1,12 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { useQuery } from '@tanstack/react-query';
 import { CheckCircle2, ChevronRight, Inbox } from 'lucide-react-native';
-import { api } from '../lib/api';
+import { approvalQueueOptions } from '../lib/approvalQueue';
 import { dayLabel, inr } from '../lib/format';
 import {
   SEVERITY_LABEL,
-  type ApprovalQueuePage,
 } from '../lib/types';
 import { Badge, SeverityBadge } from '../CorpWidgets';
 import {
@@ -49,14 +48,18 @@ export function ApprovalsScreen() {
   const me = useMe();
   const live = useLiveRefetch();
   const role = me.data?.organization?.role;
+  const canReview = role === 'MANAGER' || role === 'FINANCE_ADMIN';
   const [view, setView] = useState<'pending' | 'decided'>('pending');
 
   const q = useQuery({
-    queryKey: ['approvals', view],
-    queryFn: () => api<ApprovalQueuePage>('GET', `/corp/approvals?view=${view}&limit=50`),
-    enabled: role === 'MANAGER' || role === 'FINANCE_ADMIN',
+    ...approvalQueueOptions(view),
+    enabled: canReview,
     refetchInterval: live,
   });
+  const { refetch } = q;
+  useFocusEffect(useCallback(() => {
+    if (canReview) void refetch();
+  }, [canReview, refetch]));
 
   if (me.isLoading) {
     return (
@@ -66,7 +69,7 @@ export function ApprovalsScreen() {
     );
   }
 
-  if (role !== 'MANAGER' && role !== 'FINANCE_ADMIN') {
+  if (!canReview) {
     return (
       <Screen title="Approvals">
         <Panel>
@@ -100,11 +103,11 @@ export function ApprovalsScreen() {
         />
       </View>
 
-      <Notice error={q.error} />
+      <Notice error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />
 
       {q.isLoading ? (
         <Loading />
-      ) : items.length === 0 ? (
+      ) : q.isError && !q.data ? null : items.length === 0 ? (
         <Panel>
           <EmptyState
             icon={view === 'pending' ? CheckCircle2 : Inbox}
@@ -149,6 +152,7 @@ export function ApprovalsScreen() {
                   </Text>
                 ) : null}
                 <View className="mt-1.5 flex-row flex-wrap gap-1.5">
+                  {view === 'pending' && e.overdue && <Badge label="Overdue" tone="amber" />}
                   {e.flag && view === 'pending' && (
                     <SeverityBadge
                       severity={e.flag}

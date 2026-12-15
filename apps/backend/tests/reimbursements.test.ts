@@ -21,6 +21,7 @@ describe('reimbursements (Phase 16)', () => {
   let mgr: TestUser;
   let emp: TestUser;
   let emp2: TestUser;
+  let mgr2: TestUser;
   let otherFin: TestUser;
 
   before(async () => {
@@ -32,7 +33,9 @@ describe('reimbursements (Phase 16)', () => {
     await t.addMember(fin, fin2, 'FINANCE_ADMIN');
     await t.addMember(fin, mgr, 'MANAGER');
     await t.addMember(fin, emp, 'EMPLOYEE', mgr.memberId);
-    await t.addMember(fin, emp2, 'EMPLOYEE'); // not under mgr
+    mgr2 = await t.register('Mgr2');
+    await t.addMember(fin, mgr2, 'MANAGER');
+    await t.addMember(fin, emp2, 'EMPLOYEE', mgr2.memberId);
     await t.createOrg(otherFin, 'Separate Org Ltd');
   });
 
@@ -41,6 +44,12 @@ describe('reimbursements (Phase 16)', () => {
   const createApproved = async (submitter: TestUser, approver: TestUser, over: Record<string, unknown> = {}) => {
     const created = await t.call('POST', '/corp/expenses', submitter.token, makeExpense({ submit: true, ...over }));
     assert.equal(created.status, 201, JSON.stringify(created.body));
+    if (created.body.status === 'PENDING_MANAGER_APPROVAL') {
+      const manager = submitter === emp ? mgr : mgr2;
+      assert.equal((await t.call('POST', `/corp/approvals/${created.body.id}/decision`, manager.token, {
+        decision: 'APPROVED',
+      })).body.status, 'PENDING_FINANCE_APPROVAL');
+    }
     const decided = await t.call('POST', `/corp/approvals/${created.body.id}/decision`, approver.token, {
       decision: 'APPROVED',
     });
@@ -58,13 +67,13 @@ describe('reimbursements (Phase 16)', () => {
   });
 
   it('scopes pending reimbursements by role and isolates across organisations', async () => {
-    const empExp = await createApproved(emp, mgr, { merchant: 'Emp Cab', amountMinor: 50_000 });
+    const empExp = await createApproved(emp, fin, { merchant: 'Emp Cab', amountMinor: 50_000 });
     const emp2Exp = await createApproved(emp2, fin, { merchant: 'Emp2 Hotel', amountMinor: 320_000 });
     const mgrExp = await createApproved(mgr, fin, { merchant: 'Mgr Lunch', amountMinor: 90_000 });
 
     // Other org creates and approves its own expense
     const otherEmp = await t.register('OtherEmp');
-    await t.addMember(otherFin, otherEmp, 'EMPLOYEE');
+    await t.addMember(otherFin, otherEmp, 'MANAGER');
     const otherExp = await createApproved(otherEmp, otherFin, { merchant: 'Other Flight', amountMinor: 700_000 });
 
     // Finance Admin sees all 3 in Acme, never Other Org's
@@ -101,7 +110,7 @@ describe('reimbursements (Phase 16)', () => {
   });
 
   it('forbids employees and managers from marking reimbursed or exporting CSV', async () => {
-    const e = await createApproved(emp, mgr, { merchant: 'Stationery Mart', amountMinor: 35_000 });
+    const e = await createApproved(emp, fin, { merchant: 'Stationery Mart', amountMinor: 35_000 });
 
     for (const u of [emp, mgr]) {
       const mark = await t.call('POST', `/corp/reimbursements/${e.id}/mark`, u.token, {
@@ -133,7 +142,7 @@ describe('reimbursements (Phase 16)', () => {
     });
     assert.equal(markPending.status, 409);
 
-    const approved = await createApproved(emp, mgr, { merchant: 'Airport Taxi', amountMinor: 80_000 });
+    const approved = await createApproved(emp, fin, { merchant: 'Airport Taxi', amountMinor: 80_000 });
 
     const future = await t.call('POST', `/corp/reimbursements/${approved.id}/mark`, fin.token, {
       reimbursedAt: tomorrow(),
@@ -146,6 +155,21 @@ describe('reimbursements (Phase 16)', () => {
       reference: 'X',
     });
     assert.equal(shortRef.status, 400);
+  });
+
+  it('records only one reference and audit entry when two admins mark the same expense concurrently', async () => {
+    const e = await createApproved(emp, fin);
+    const path = `/corp/reimbursements/${e.id}/mark`;
+    const results = await Promise.all([
+      t.call('POST', path, fin.token, { reference: 'QA-CONCURRENT-1' }),
+      t.call('POST', path, fin2.token, { reference: 'QA-CONCURRENT-2' }),
+    ]);
+    assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
+    const winner = results.find((r) => r.status === 200)!;
+    const payout = await t.prisma.reimbursement.findUnique({ where: { expenseId: e.id } });
+    assert.equal(payout.reference, winner.body.reference);
+    const count = await t.prisma.auditLog.count({ where: { entityId: e.id, action: 'expense.reimbursed' } });
+    assert.equal(count, 1);
   });
 
   it('AC-28: marking reimbursed moves expense from pending to reimbursed, writes audit log, enriches detail, notifies chat, blocks double-mark, and exports CSV', async () => {
@@ -162,7 +186,7 @@ describe('reimbursements (Phase 16)', () => {
       update: {},
     });
 
-    const e = await createApproved(emp, mgr, {
+    const e = await createApproved(emp, fin, {
       merchant: '=Formula Merchant, Pvt Ltd',
       amountMinor: 155_075,
       businessPurpose: 'Client workshop supplies',
@@ -228,6 +252,16 @@ describe('reimbursements (Phase 16)', () => {
     assert.ok(csvRes.body.includes(utr), 'CSV includes UTR reference');
     assert.ok(csvRes.body.includes('1550.75'), 'CSV formats amount in rupees');
     assert.ok(csvRes.body.includes('"\'=Formula Merchant, Pvt Ltd"'), 'CSV escapes quotes/commas and neutralises = formula');
+
+    const filteredCsv = await t.call('GET',
+      `/corp/reimbursements/export?status=reimbursed&format=accounting&q=${encodeURIComponent(utr)}`, fin.token);
+    assert.equal(filteredCsv.status, 200);
+    const [header, ...rows] = filteredCsv.body.trimEnd().split('\r\n');
+    assert.match(header, /Expense ID,Current Department,Current Cost Centre/);
+    assert.match(header, /Supplier GSTIN/);
+    assert.equal(rows.length, reimbursedList.body.total);
+    assert.ok(rows[0].includes(e.id));
+    assert.ok(rows[0].includes(utr));
 
     const exportAudit = await t.prisma.auditLog.findFirst({
       where: { organizationId: fin.orgId, entityType: 'Reimbursement', action: 'reimbursements.exported' },

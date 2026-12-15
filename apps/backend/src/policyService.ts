@@ -7,7 +7,6 @@ import { evaluate, type Evaluation, type ExpenseFacts, type PolicyRule } from '.
 type Db = Prisma.TransactionClient | typeof prisma;
 
 /** Expenses that count towards daily totals and duplicate checks: real claims, not drafts, withdrawn or rejected ones. */
-const LIVE_STATUSES = ['NEEDS_CONFIRMATION', 'PENDING_APPROVAL', 'NEEDS_CLARIFICATION', 'APPROVED'] as const;
 const MAX_WINDOW_DAYS = 30;
 
 export async function loadRules(db: Db, organizationId: string, onlyId?: string): Promise<PolicyRule[]> {
@@ -82,7 +81,7 @@ export async function checkExpense(
       where: {
         organizationId,
         submitterId: opts.submitterId,
-        status: { in: [...LIVE_STATUSES] },
+        status: { notIn: ['DRAFT', 'REJECTED', 'WITHDRAWN'] },
         expenseDate: { gte: from, lte: to },
         ...(opts.excludeExpenseId ? { id: { not: opts.excludeExpenseId } } : {}),
       },

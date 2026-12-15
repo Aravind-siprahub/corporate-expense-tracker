@@ -101,6 +101,34 @@ export const UpdateOrganizationSchema = z
   })
   .strict();
 
+export function settingsProfileInput(name: string, email: string, currentPassword: string, newPassword: string) {
+  const input = UpdateProfileSchema.safeParse({
+    name, email, ...(newPassword ? { currentPassword, newPassword } : {}),
+  });
+  if (!input.success) {
+    const field = input.error.issues[0]?.path[0];
+    if (field === 'name') throw new Error('Enter a name between 2 and 80 characters.');
+    if (field === 'email') throw new Error('Enter a valid work email address.');
+    throw new Error('Use 8 to 128 characters for your new password.');
+  }
+  if (newPassword && !currentPassword) throw new Error('Enter your current password to change it.');
+  if (currentPassword && !newPassword) throw new Error('Enter a new password or clear the current password field.');
+  return input.data;
+}
+
+export function settingsOrganisationInput(name: string, legalName: string, gstin: string) {
+  const input = UpdateOrganizationSchema.safeParse({
+    name, legalName: legalName.trim() || null, gstin: gstin.trim() || null,
+  });
+  if (!input.success) {
+    const field = input.error.issues[0]?.path[0];
+    if (field === 'name') throw new Error('Enter an organisation name between 2 and 120 characters.');
+    if (field === 'legalName') throw new Error('Enter a registered name between 2 and 160 characters, or leave it blank.');
+    throw new Error('Enter a valid 15-character GSTIN or leave it blank.');
+  }
+  return input.data;
+}
+
 /** How long receipt files and chat message contents are kept. null = keep (the company decides; nothing is assumed). */
 export const UpdateRetentionSchema = z
   .object({
@@ -121,10 +149,19 @@ export const UpdateEmployeeSchema = z
   .object({
     role: OrgRoleSchema.optional(),
     managerId: z.string().min(1).max(64).nullable().optional(),
+    departmentId: z.string().min(1).max(64).nullable().optional(),
     employeeCode: z.string().trim().min(1).max(40).nullable().optional(),
     active: z.boolean().optional(),
   })
   .strict()
+  .refine((v) => Object.keys(v).length > 0, { message: 'Nothing to change' });
+
+export const WaiveViolationSchema = z.object({ reason: z.string().trim().min(3).max(500) }).strict();
+export const CreateDepartmentSchema = z.object({
+  name: z.string().trim().min(1).max(100),
+  costCentre: z.string().trim().min(1).max(50).nullable().optional(),
+}).strict();
+export const UpdateDepartmentSchema = CreateDepartmentSchema.partial()
   .refine((v) => Object.keys(v).length > 0, { message: 'Nothing to change' });
 
 // ── Corporate expenses ──
@@ -133,6 +170,8 @@ export const ExpenseStatusSchema = z.enum([
   'DRAFT',
   'NEEDS_CONFIRMATION',
   'PENDING_APPROVAL',
+  'PENDING_MANAGER_APPROVAL',
+  'PENDING_FINANCE_APPROVAL',
   'NEEDS_CLARIFICATION',
   'APPROVED',
   'REJECTED',
@@ -175,7 +214,11 @@ export function taxProblem(v: {
 }
 
 export const CreateExpenseInputSchema = z
-  .object({ ...expenseFields, submit: z.boolean().optional() })
+  .object({
+    ...expenseFields,
+    submit: z.boolean().optional(),
+    requestId: z.string().regex(/^[a-zA-Z0-9_-]{16,80}$/).optional(),
+  })
   .strict()
   .superRefine((v, ctx) => {
     const m = taxProblem(v);
@@ -335,6 +378,8 @@ export const ReimbursementExportQuerySchema = z.object({
   status: z.enum(['pending', 'reimbursed', 'all']).default('reimbursed'),
   from: day.optional(),
   to: day.optional(),
+  q: z.string().trim().max(100).optional(),
+  format: z.enum(['standard', 'accounting']).default('standard'),
 });
 
 // ── Reports and Audit Log (Phase 17) ──
@@ -367,7 +412,7 @@ export const ReportTrendQuerySchema = z.object({
   months: z.coerce.number().int().min(1).max(24).default(6),
 });
 
-export const ReportKindSchema = z.enum(['expenses', 'gst', 'by-account', 'by-employee', 'violations']);
+export const ReportKindSchema = z.enum(['expenses', 'gst', 'by-account', 'by-employee', 'by-department', 'violations']);
 export type ReportKind = z.infer<typeof ReportKindSchema>;
 
 export const ReportExportQuerySchema = z

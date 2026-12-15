@@ -1,12 +1,14 @@
-import { useState } from 'react';
+import { useRef, useState, type ComponentRef } from 'react';
 import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, ChevronUp } from 'lucide-react-native';
+import { isValidGstin } from '@repo/validators';
 import { ApiError, api } from '../lib/api';
 import {
   dateString,
   formatAmountInput,
+  parseISODate,
   toPaise,
   toRupeesText,
 } from '../lib/format';
@@ -114,7 +116,11 @@ export function CorporateExpenseForm({
   const [sgst, setSgst] = useState(taxText(initial?.taxSgstMinor));
   const [igst, setIgst] = useState(taxText(initial?.taxIgstMinor));
   const [total, setTotal] = useState(taxText(initial?.taxTotalMinor));
-  const [localError, setLocalError] = useState<string | null>(null);
+  const [localError, setLocalError] = useState<{ field: string; message: string } | null>(null);
+  const [gstinError, setGstinError] = useState(false);
+  const merchantRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const amountRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const purposeRef = useRef<ComponentRef<typeof TextInput>>(null);
 
   const hasInitialGst = !!(
     initial &&
@@ -131,31 +137,48 @@ export function CorporateExpenseForm({
     queryFn: () => api<GlAccount[]>('GET', '/corp/accounts?active=true'),
   });
 
+  const invalid = (field: string, message: string) => {
+    setLocalError({ field, message });
+    if (field === 'tax') setShowGst(true);
+    const inputs: Record<string, typeof merchantRef> = {
+      merchant: merchantRef,
+      amount: amountRef,
+      purpose: purposeRef,
+    };
+    inputs[field]?.current?.focus();
+    return null;
+  };
+  const fieldNotice = (field: string) =>
+    localError?.field === field ? <Notice error={localError.message} /> : null;
+  const clearError = (field: string) =>
+    setLocalError((current) => current?.field === field ? null : current);
+
   const build = (): ExpenseValues | null => {
     if (merchant.trim().length < 2) {
-      setLocalError('Enter the merchant name (at least 2 characters).');
-      return null;
+      return invalid('merchant', 'Enter the merchant name (at least 2 characters).');
     }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date.trim())) {
-      setLocalError('Enter the date of the expense as YYYY-MM-DD.');
-      return null;
+    const expenseDay = parseISODate(date);
+    if (!expenseDay || date.trim() > dateString()) {
+      return invalid('date', 'Choose an expense date that is today or earlier.');
     }
     if (!method) {
-      setLocalError('Choose how this was paid.');
-      return null;
+      return invalid('method', 'Choose how this was paid.');
     }
     const paise = toPaise(amount);
     if (paise == null) {
-      setLocalError('Enter an amount greater than zero.');
-      return null;
+      return invalid('amount', 'Enter an amount greater than zero.');
     }
     if (purpose.trim().length < 3) {
-      setLocalError('Enter the business purpose (at least 3 characters).');
-      return null;
+      return invalid('purpose', 'Enter the business purpose (at least 3 characters).');
     }
     const tax = [cgst, sgst, igst, total].map(toMinorOptional);
     if (tax.some((t) => t === undefined)) {
-      setLocalError('Tax amounts must be numbers, zero or more.');
+      return invalid('tax', 'Tax amounts must be numbers, zero or more.');
+    }
+    if (gstin.trim() && !isValidGstin(gstin)) {
+      setLocalError(null);
+      setShowGst(true);
+      setGstinError(true);
       return null;
     }
     setLocalError(null);
@@ -183,16 +206,19 @@ export function CorporateExpenseForm({
 
   return (
     <View className="gap-4">
-      <Notice error={localError ? new Error(localError) : error} />
+      <Notice error={error} />
 
       <View>
         <LabelRow text="Merchant" score={fieldConfidence?.merchant} />
         <Field
+          ref={merchantRef}
+          accessibilityLabel="Merchant"
           value={merchant}
-          onChangeText={setMerchant}
+          onChangeText={(value) => { setMerchant(value); clearError('merchant'); }}
           placeholder="e.g. Taxi Co"
           maxLength={120}
         />
+        {fieldNotice('merchant')}
       </View>
 
       <View>
@@ -200,15 +226,17 @@ export function CorporateExpenseForm({
         <View className="flex-row items-center rounded-xl border border-slate-200 bg-white px-3.5">
           <Text className="text-lg font-semibold text-slate-400">₹</Text>
           <TextInput
+            ref={amountRef}
             className="flex-1 py-3 pl-2 text-lg font-semibold text-slate-900"
             value={amount}
-            onChangeText={(t) => setAmount(formatAmountInput(t))}
+            onChangeText={(t) => { setAmount(formatAmountInput(t)); clearError('amount'); }}
             keyboardType="decimal-pad"
             placeholder="0"
             placeholderTextColor={colors.faint}
             accessibilityLabel="Amount in rupees"
           />
         </View>
+        {fieldNotice('amount')}
       </View>
 
       <View>
@@ -221,20 +249,21 @@ export function CorporateExpenseForm({
           <Chip
             label="Today"
             active={date === dateString()}
-            onPress={() => setDate(dateString())}
+            onPress={() => { setDate(dateString()); clearError('date'); }}
           />
           <Chip
             label="Yesterday"
             active={date === dateString(-1)}
-            onPress={() => setDate(dateString(-1))}
+            onPress={() => { setDate(dateString(-1)); clearError('date'); }}
           />
         </ScrollView>
         <DateField
           value={date}
-          onChange={setDate}
+          onChange={(value) => { setDate(value); clearError('date'); }}
           maximumDate={new Date()}
           placeholder="Select date"
         />
+        {fieldNotice('date')}
       </View>
 
       <View>
@@ -245,10 +274,11 @@ export function CorporateExpenseForm({
               key={k}
               label={label}
               active={method === k}
-              onPress={() => setMethod(k)}
+              onPress={() => { setMethod(k); clearError('method'); }}
             />
           ))}
         </View>
+        {fieldNotice('method')}
         {hints?.paidBy ? (
           <Text className="mt-1 text-xs text-slate-500">{hints.paidBy}</Text>
         ) : null}
@@ -295,12 +325,15 @@ export function CorporateExpenseForm({
       <View>
         <LabelRow text="Business purpose" />
         <Field
+          ref={purposeRef}
+          accessibilityLabel="Business purpose"
           value={purpose}
-          onChangeText={setPurpose}
+          onChangeText={(value) => { setPurpose(value); clearError('purpose'); }}
           placeholder="e.g. Client meeting at Pune office"
           maxLength={300}
           multiline
         />
+        {fieldNotice('purpose')}
         {hints?.purpose ? (
           <Text className="mt-1 text-xs text-amber-700">{hints.purpose}</Text>
         ) : null}
@@ -336,7 +369,8 @@ export function CorporateExpenseForm({
               <LabelRow text="Supplier GSTIN (15 characters)" score={fieldConfidence?.supplierGstin} />
               <Field
                 value={gstin}
-                onChangeText={(t) => setGstin(t.toUpperCase())}
+                  accessibilityLabel="Supplier GSTIN"
+                  onChangeText={(t) => { setGstin(t.toUpperCase()); setGstinError(false); }}
                 autoCapitalize="characters"
                 autoCorrect={false}
                 maxLength={15}
@@ -357,16 +391,17 @@ export function CorporateExpenseForm({
                 <LabelRow text="CGST (₹)" score={fieldConfidence?.taxCgstMinor} />
                 <Field
                   value={cgst}
-                  onChangeText={(t) => setCgst(formatAmountInput(t))}
+                  onChangeText={(t) => { setCgst(formatAmountInput(t)); clearError('tax'); }}
                   keyboardType="decimal-pad"
                   placeholder="0"
                 />
+              {gstinError && <Notice error="Enter a valid 15-character supplier GSTIN." />}
               </View>
               <View className="flex-1">
                 <LabelRow text="SGST (₹)" score={fieldConfidence?.taxSgstMinor} />
                 <Field
                   value={sgst}
-                  onChangeText={(t) => setSgst(formatAmountInput(t))}
+                  onChangeText={(t) => { setSgst(formatAmountInput(t)); clearError('tax'); }}
                   keyboardType="decimal-pad"
                   placeholder="0"
                 />
@@ -377,7 +412,7 @@ export function CorporateExpenseForm({
                 <LabelRow text="IGST (₹)" score={fieldConfidence?.taxIgstMinor} />
                 <Field
                   value={igst}
-                  onChangeText={(t) => setIgst(formatAmountInput(t))}
+                  onChangeText={(t) => { setIgst(formatAmountInput(t)); clearError('tax'); }}
                   keyboardType="decimal-pad"
                   placeholder="0"
                 />
@@ -386,12 +421,13 @@ export function CorporateExpenseForm({
                 <LabelRow text="Total tax (₹)" score={fieldConfidence?.taxTotalMinor} />
                 <Field
                   value={total}
-                  onChangeText={(t) => setTotal(formatAmountInput(t))}
+                  onChangeText={(t) => { setTotal(formatAmountInput(t)); clearError('tax'); }}
                   keyboardType="decimal-pad"
                   placeholder="0"
                 />
               </View>
             </View>
+            {fieldNotice('tax')}
             <Text className="text-xs text-slate-500">
               Use CGST and SGST for same-state purchases, or IGST for other-state purchases.
             </Text>
@@ -430,6 +466,7 @@ export function ExpenseFormScreen() {
   const qc = useQueryClient();
   const me = useMe();
   const id: string | undefined = route.params?.id;
+  const createRequests = useRef(new Map<string, string>());
 
   const existing = useQuery({
     queryKey: ['expense', id],
@@ -438,11 +475,19 @@ export function ExpenseFormScreen() {
   });
 
   const create = useMutation({
-    mutationFn: (v: { values: ExpenseValues; submit: boolean }) =>
-      api<ExpenseRow>('POST', '/corp/expenses', {
-        ...v.values,
-        submit: v.submit,
-      }),
+    mutationFn: (v: { values: ExpenseValues; submit: boolean }) => {
+      const payload = { ...v.values, submit: v.submit };
+      const signature = JSON.stringify(payload);
+      let requestId = createRequests.current.get(signature);
+      if (!requestId) {
+        requestId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2).padEnd(12, '0')}`;
+        createRequests.current.set(signature, requestId);
+      }
+      return api<ExpenseRow>('POST', '/corp/expenses', {
+        ...payload,
+        requestId,
+      });
+    },
     onSuccess: (e) => {
       qc.invalidateQueries({ queryKey: ['expenses'] });
       nav.replace('ExpenseDetail', { id: e.id });

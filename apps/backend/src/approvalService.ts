@@ -8,7 +8,8 @@ import { WEB_URL, sendMail } from './mail';
 import { notifyChat, notifyExpense } from './channels/notify';
 import { approvedText, autoApprovedText, clarificationMessage, expenseRef, rejectedText } from './pipeline/interactive';
 import { inr, type Evaluation } from './policyEngine';
-import { notifyInApp } from './notifications';
+import { notifyFinanceReview, notifyInApp } from './notifications';
+import { HttpError } from './lib';
 
 type Tx = Prisma.TransactionClient;
 
@@ -21,7 +22,7 @@ export const AUTO_APPROVAL_COMMENT =
  */
 export async function applyRouting(
   tx: Tx,
-  a: { orgId: string; expenseId: string; submitterId: string; evaluation: Evaluation; actorId: string | null; ip: string | null },
+  a: { orgId: string; expenseId: string; submitterId: string; evaluation: Evaluation; actorId: string | null; ip: string | null; recheckUnassigned?: boolean; retryManagerReceipt?: boolean },
 ): Promise<Route> {
   const [org, memberRows, thresholdCount] = await Promise.all([
     tx.organization.findUniqueOrThrow({ where: { id: a.orgId }, select: { autoApproveEnabled: true } }),
@@ -29,23 +30,49 @@ export async function applyRouting(
     tx.policy.count({ where: { organizationId: a.orgId, type: 'APPROVAL_THRESHOLD', active: true } }),
   ]);
   const members = new Map<string, RoutingMember>(memberRows.map((m) => [m.id, m]));
+  const hasReceipt = members.get(a.submitterId)?.role === 'MANAGER' && !!(await tx.receipt.findFirst({
+    where: { expenseId: a.expenseId, organizationId: a.orgId, uploaderId: a.submitterId },
+    select: { id: true },
+  }));
   const plan = route({
     submitterId: a.submitterId,
     members,
+    hasReceipt,
     needsReview: a.evaluation.needsReview,
     anyThresholdExceeded: a.evaluation.thresholds.some((t) => t.exceeded),
-    autoApproveEnabled: org.autoApproveEnabled,
+    autoApproveEnabled: org.autoApproveEnabled && !a.recheckUnassigned,
     hasActiveThreshold: thresholdCount > 0,
   });
+  if (a.retryManagerReceipt && (plan.kind !== 'AUTO' || plan.reason !== 'MANAGER_RECEIPT')) {
+    throw new HttpError(409, 'This expense no longer qualifies for automatic manager receipt approval.');
+  }
+  if (a.recheckUnassigned && (
+    a.evaluation.needsReview ||
+    a.evaluation.thresholds.some((threshold) => threshold.exceeded)
+  )) {
+    throw new HttpError(409, 'Company policy requires an eligible reviewer for this expense.');
+  }
+  if (a.recheckUnassigned && !(plan.kind === 'AUTO' && plan.reason === 'SOLE_FINANCE_ADMIN')) {
+    throw new HttpError(409, 'An eligible reviewer is available. This expense must follow its normal approval route.');
+  }
 
   if (plan.kind === 'AUTO') {
     const r = await tx.expense.updateMany({
-      where: { id: a.expenseId, organizationId: a.orgId, status: 'PENDING_APPROVAL' },
+      where: {
+        id: a.expenseId, organizationId: a.orgId,
+        ...(a.recheckUnassigned
+          ? { status: { in: ['PENDING_APPROVAL', 'PENDING_FINANCE_APPROVAL'] }, approverId: null }
+          : { status: 'PENDING_APPROVAL' }),
+      },
       data: { status: 'APPROVED', approverId: null },
     });
+    if (a.recheckUnassigned && !r.count) throw new HttpError(409, 'This expense changed. Reload it and try again.');
     if (r.count) {
       const expense = await tx.expense.findUniqueOrThrow({ where: { id: a.expenseId } });
       await notifyInApp(tx, expense, [a.submitterId], 'APPROVED');
+      if (plan.reason === 'MANAGER_RECEIPT') {
+        await notifyFinanceReview(tx, expense, 'MANAGER_RECEIPT_APPROVED');
+      }
       await tx.approval.create({
         data: {
           organizationId: a.orgId,
@@ -53,7 +80,11 @@ export async function applyRouting(
           approverId: null,
           tier: 'SYSTEM',
           decision: 'APPROVED',
-          comment: AUTO_APPROVAL_COMMENT,
+          comment: plan.reason === 'SOLE_FINANCE_ADMIN'
+            ? 'Approved by the system: no policy requires review and no other eligible approver is available.'
+            : plan.reason === 'MANAGER_RECEIPT'
+              ? 'Approved by the system under the manager receipt workflow.'
+              : AUTO_APPROVAL_COMMENT,
         },
       });
       await audit(tx, {
@@ -63,7 +94,7 @@ export async function applyRouting(
         entityType: 'Expense',
         entityId: a.expenseId,
         before: { status: 'PENDING_APPROVAL' },
-        after: { status: 'APPROVED' },
+        after: { status: 'APPROVED', ...(plan.reason ? { reason: plan.reason } : {}) },
         ip: a.ip,
       });
     }
@@ -71,18 +102,17 @@ export async function applyRouting(
   }
 
   const approverId = plan.kind === 'MANAGER' ? plan.approverId : null;
-  const expense = await tx.expense.update({ where: { id: a.expenseId }, data: { approverId } });
-  const recipients = approverId
-    ? [approverId]
-    : memberRows.filter((m) => m.active && m.role === 'FINANCE_ADMIN' && m.id !== a.submitterId).map((m) => m.id);
-  await notifyInApp(tx, expense, recipients, 'ROUTED');
+  const status = plan.kind === 'MANAGER' ? 'PENDING_MANAGER_APPROVAL' : 'PENDING_FINANCE_APPROVAL';
+  const expense = await tx.expense.update({ where: { id: a.expenseId }, data: { approverId, status } });
+  if (approverId) await notifyInApp(tx, expense, [approverId], 'ROUTED');
+  else await notifyFinanceReview(tx, expense, plan.kind === 'MANAGER' ? 'MANAGER_REQUIRED' : 'FINANCE_REVIEW');
   await audit(tx, {
     orgId: a.orgId,
     actorId: a.actorId,
     action: 'expense.routed',
     entityType: 'Expense',
     entityId: a.expenseId,
-    after: { to: plan.kind === 'MANAGER' ? 'MANAGER' : 'FINANCE_QUEUE', approverId },
+    after: { to: plan.kind === 'MANAGER' ? 'MANAGER' : 'FINANCE_QUEUE', approverId, status },
     ip: a.ip,
   });
   return plan;
@@ -121,13 +151,16 @@ export function notifyRouted(orgId: string, expenseId: string, plan: Route, need
         link: linkTo(e.id),
       });
       await sendMail(e.submitter.user.email, m.subject, m.text, m.html);
-      await notifyExpense(orgId, e.submitterId, e.id, { kind: 'text', text: autoApprovedText(expenseRef(e.id), e.amountMinor) });
+      if (plan.reason !== 'MANAGER_RECEIPT' || e.sourceChannel === 'APP') {
+        await notifyExpense(orgId, e.submitterId, e.id, { kind: 'text', text: autoApprovedText(expenseRef(e.id), e.amountMinor) });
+      }
       return;
     }
+    if (plan.kind === 'MANAGER' && !plan.approverId) return;
     const recipients = await prisma.orgMember.findMany({
       where:
         plan.kind === 'MANAGER'
-          ? { id: plan.approverId, organizationId: orgId, active: true }
+          ? { id: plan.approverId!, organizationId: orgId, active: true, role: 'MANAGER' }
           : { organizationId: orgId, role: 'FINANCE_ADMIN', active: true, id: { not: e.submitterId } },
       include: { user: { select: { name: true, email: true } } },
     });

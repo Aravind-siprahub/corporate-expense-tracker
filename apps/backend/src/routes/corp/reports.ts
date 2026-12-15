@@ -12,8 +12,45 @@ import { audit, clientIp } from '../../audit';
 import { visibleMemberIds } from '../../rbac';
 import { dayString, toDate, todayIn } from '../../expenseService';
 import { expenseRef } from '../../pipeline/interactive';
+import { PENDING_STATUSES } from '../../expenseState';
 
 export const reports = Router();
+
+async function departmentBreakdown(base: Prisma.ExpenseWhereInput, orgId: string) {
+  const totals = await prisma.expense.groupBy({
+    by: ['submitterId'],
+    where: { ...base, status: 'APPROVED' },
+    _count: { _all: true },
+    _sum: { amountMinor: true },
+  });
+  const members = await prisma.orgMember.findMany({
+    where: { organizationId: orgId, id: { in: totals.map((row) => row.submitterId) } },
+    select: { id: true, department: { select: { id: true, name: true, costCentre: true, organizationId: true } } },
+  });
+  const departments = new Map(members.map((member) => [member.id, member.department]));
+  const groups = new Map<string | null, {
+    departmentId: string | null; name: string; costCentre: string | null; count: number; amountMinor: number;
+  }>();
+  for (const row of totals) {
+    const assigned = departments.get(row.submitterId);
+    const department = assigned?.organizationId === orgId ? assigned : null;
+    const id = department?.id ?? null;
+    const group = groups.get(id) ?? {
+      departmentId: id, name: department?.name ?? 'Unassigned', costCentre: department?.costCentre ?? null,
+      count: 0, amountMinor: 0,
+    };
+    group.count += row._count._all;
+    group.amountMinor += row._sum.amountMinor ?? 0;
+    groups.set(id, group);
+  }
+  return [...groups.values()].sort((a, b) => b.amountMinor - a.amountMinor || a.name.localeCompare(b.name));
+}
+
+reports.get('/corp/reports/by-department', requireOrg, requireRole('MANAGER', 'FINANCE_ADMIN'), wrap(async (req, res) => {
+  const { from, to } = parse<{ from: string; to: string }>(ReportRangeQuerySchema, req.query);
+  const items = await departmentBreakdown(await scopedBaseWhere(req, from, to), req.ctx.orgId!);
+  res.json({ from, to, totalAmountMinor: items.reduce((total, item) => total + item.amountMinor, 0), items });
+}));
 
 /** Escape a CSV cell and neutralise spreadsheet formula injection (=, +, -, @, tab, CR). */
 function csvCell(val: string | number | null | undefined): string {
@@ -104,8 +141,8 @@ reports.get(
       to: q.to,
       approvedCount: byStatus.get('APPROVED')?.count ?? 0,
       approvedAmountMinor: byStatus.get('APPROVED')?.amountMinor ?? 0,
-      pendingApprovalCount: byStatus.get('PENDING_APPROVAL')?.count ?? 0,
-      pendingApprovalAmountMinor: byStatus.get('PENDING_APPROVAL')?.amountMinor ?? 0,
+      pendingApprovalCount: PENDING_STATUSES.reduce((sum, status) => sum + (byStatus.get(status)?.count ?? 0), 0),
+      pendingApprovalAmountMinor: PENDING_STATUSES.reduce((sum, status) => sum + (byStatus.get(status)?.amountMinor ?? 0), 0),
       rejectedCount: byStatus.get('REJECTED')?.count ?? 0,
       rejectedAmountMinor: byStatus.get('REJECTED')?.amountMinor ?? 0,
       needsClarificationCount: byStatus.get('NEEDS_CLARIFICATION')?.count ?? 0,
@@ -552,6 +589,13 @@ reports.get(
         lines.push([item.name, item.email, item.code, item.count, rupeesFixed(item.amountMinor)].map(csvCell).join(','));
       }
       rowCount = sorted.length;
+    } else if (q.report === 'by-department') {
+      const items = await departmentBreakdown(base, orgId);
+      lines.push(['Department', 'Cost Centre', 'Approved Expenses', 'Total Amount (INR)'].map(csvCell).join(','));
+      for (const item of items) {
+        lines.push([item.name, item.costCentre, item.count, rupeesFixed(item.amountMinor)].map(csvCell).join(','));
+      }
+      rowCount = items.length;
     } else if (q.report === 'violations') {
       const rows = await prisma.policyViolation.findMany({
         where: {

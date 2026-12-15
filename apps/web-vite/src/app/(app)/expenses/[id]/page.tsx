@@ -12,6 +12,7 @@ import {
   badgeClass,
   timelineNote,
   type ExpenseDetail,
+  type ExpenseStatus,
 } from '../../../_lib/expense';
 import { ViolationList } from '../../../_components/Violations';
 import { DuplicateNotice } from '../../../_components/Duplicates';
@@ -29,15 +30,15 @@ const DECISION_TEXT = { APPROVED: 'Approved', REJECTED: 'Rejected', NEEDS_CLARIF
 const DECISION_TONE = { APPROVED: 'text-emerald-700', REJECTED: 'text-rose-700', NEEDS_CLARIFICATION: 'text-amber-700' } as const;
 
 /** Approve, ask a question, or reject. A reason is required for the last two. */
-function DecisionPanel({ expenseId, onDone }: { expenseId: string; onDone: () => void }) {
+function DecisionPanel({ expenseId, sendToFinance, onDone }: { expenseId: string; sendToFinance: boolean; onDone: (status: ExpenseStatus) => Promise<void> }) {
   const [comment, setComment] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
   const decide = useMutation({
     mutationFn: (decision: 'APPROVED' | 'REJECTED' | 'NEEDS_CLARIFICATION') =>
-      api('POST', `/corp/approvals/${expenseId}/decision`, { decision, ...(comment.trim() ? { comment: comment.trim() } : {}) }),
-    onSuccess: () => {
+      api<{ status: ExpenseStatus }>('POST', `/corp/approvals/${expenseId}/decision`, { decision, ...(comment.trim() ? { comment: comment.trim() } : {}) }),
+    onSuccess: ({ status }) => {
       setComment('');
-      onDone();
+      return onDone(status);
     },
   });
   const go = (d: 'APPROVED' | 'REJECTED' | 'NEEDS_CLARIFICATION') => {
@@ -62,7 +63,7 @@ function DecisionPanel({ expenseId, onDone }: { expenseId: string; onDone: () =>
       />
       <div className="mt-3 flex flex-wrap gap-3">
         <button className={btn} disabled={decide.isPending} onClick={() => go('APPROVED')}>
-          <CheckCircle2 size={16} /> Approve
+          <CheckCircle2 size={16} /> {sendToFinance ? 'Approve and send to finance' : 'Approve'}
         </button>
         <button className={btnGhost} disabled={decide.isPending} onClick={() => go('NEEDS_CLARIFICATION')}>
           <CircleHelp size={16} /> Ask a question
@@ -72,6 +73,41 @@ function DecisionPanel({ expenseId, onDone }: { expenseId: string; onDone: () =>
         </button>
       </div>
     </Panel>
+  );
+}
+
+function AssignReviewer({ expense, onDone }: { expense: ExpenseDetail; onDone: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [memberId, setMemberId] = useState('');
+  const people = useQuery({
+    queryKey: ['people'],
+    queryFn: () => api<{ id: string; name: string; active: boolean; role: string }[]>('GET', '/corp/employees'),
+    enabled: open,
+  });
+  const role = expense.approvalStage === 'PENDING_MANAGER_APPROVAL' ? 'MANAGER' : 'FINANCE_ADMIN';
+  const eligible = people.data?.filter((person) => person.active && person.role === role && person.id !== expense.submitter.id);
+  const assign = useMutation({
+    mutationFn: () => api('POST', `/corp/approvals/${expense.id}/assign-reviewer`, { memberId }),
+    onSuccess: () => { setOpen(false); setMemberId(''); onDone(); },
+  });
+  return (
+    <div className="mb-5 space-y-2">
+      <button type="button" className={btnGhost} disabled={assign.isPending}
+        onClick={() => { assign.reset(); setOpen(!open); }}>{open ? 'Close reviewer selection' : 'Assign reviewer'}</button>
+      {assign.isSuccess && <Notice tone="success">Reviewer assigned.</Notice>}
+      {open && <div className="max-w-md space-y-2">
+        <Notice error={assign.error ?? people.error} />
+        {people.isFetching && <p className="text-sm text-slate-500">Loading reviewers…</p>}
+        {eligible?.length === 0 && <p className="text-sm text-slate-500">No eligible reviewer.</p>}
+        <select aria-label="Reviewer" className={input} value={memberId} disabled={assign.isPending} onChange={(event) => setMemberId(event.target.value)}>
+          <option value="">Choose a reviewer</option>
+          {eligible?.map((person) => <option value={person.id} key={person.id}>{person.name}</option>)}
+        </select>
+        <button type="button" className={btn} disabled={!memberId || assign.isPending} onClick={() => assign.mutate()}>
+          {assign.isPending ? 'Assigning…' : 'Confirm reviewer'}
+        </button>
+      </div>}
+    </div>
   );
 }
 
@@ -86,6 +122,17 @@ export default function ExpenseDetailPage() {
     qc.invalidateQueries({ queryKey: ['expenses'] });
     qc.invalidateQueries({ queryKey: ['approvals'] });
     qc.invalidateQueries({ queryKey: ['reimbursements'] });
+    qc.invalidateQueries({ queryKey: ['reports'] });
+  };
+  const applyDecision = async (status: ExpenseStatus) => {
+    const key = ['expense', id];
+    await qc.cancelQueries({ queryKey: key });
+    qc.setQueryData<ExpenseDetail>(key, (expense) => expense && ({
+      ...expense, status, approvalStage: status === 'PENDING_FINANCE_APPROVAL' ? status : null,
+      waitingFor: status === 'PENDING_FINANCE_APPROVAL' ? 'The finance team' : null,
+      noEligibleApprover: false, canDecide: false,
+    }));
+    done();
   };
   const submit = useMutation({ mutationFn: () => api('POST', `/corp/expenses/${id}/submit`), onSuccess: done });
   const withdraw = useMutation({ mutationFn: () => api('POST', `/corp/expenses/${id}/withdraw`), onSuccess: done });
@@ -194,15 +241,20 @@ export default function ExpenseDetailPage() {
         </div>
       )}
 
-      {e.status === 'PENDING_APPROVAL' && (
+      {e.approvalStage && (
         <p className="mb-5 text-sm text-slate-600">
           Waiting for <strong>{e.waitingFor}</strong> to decide.
           {e.noEligibleApprover && (
-            <span className="ml-1 text-amber-700">No one can approve this yet: a second finance admin or a manager above you is needed.</span>
+            <span className="ml-1 text-amber-700">
+              {e.approvalStage === 'PENDING_MANAGER_APPROVAL'
+                ? 'A finance admin needs to assign an active manager.'
+                : 'No eligible finance reviewer has been assigned.'}
+            </span>
           )}
         </p>
       )}
-      {e.canDecide && <DecisionPanel expenseId={e.id} onDone={done} />}
+      {e.approvalStage && me.data?.organization?.role === 'FINANCE_ADMIN' && <AssignReviewer expense={e} onDone={done} />}
+      {e.canDecide && <DecisionPanel expenseId={e.id} sendToFinance={e.approvalStage === 'PENDING_MANAGER_APPROVAL' && !e.receipts?.length} onDone={applyDecision} />}
 
       <div className="grid gap-5 lg:grid-cols-5">
         <Panel title="Details" icon={Receipt} tone="purple" className="lg:col-span-3">

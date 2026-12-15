@@ -106,7 +106,7 @@ describe('confirming an AI-read expense', () => {
     const { expense } = await scan(emp);
     const r = await t.call('POST', `/corp/expenses/${expense.id}/submit`, emp.token);
     assert.equal(r.status, 200);
-    assert.equal(r.body.status, 'PENDING_APPROVAL');
+    assert.equal(r.body.status, 'PENDING_MANAGER_APPROVAL');
     const row = await t.prisma.expense.findUnique({ where: { id: expense.id } });
     assert.deepEqual(row.aiCorrections.corrected, []);
     assert.equal(row.aiCorrections.account.accepted, true);

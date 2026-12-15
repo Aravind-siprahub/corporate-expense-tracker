@@ -10,7 +10,7 @@ All amounts are in Indian Rupees (₹), stored as integers in paise. It does not
 
 - **Organisations and roles:** a company is an organisation. Roles are Employee, Manager and Finance Admin. Employees report to a manager (the approval hierarchy). Employees are invited by email with a one-time code. Every data row is scoped to one organisation, enforced in the database (row-level security) and tested.
 - **Expenses:** submit manually or from a receipt, edit while a draft, submit, and withdraw. Totals and dates are validated.
-- **Chart of accounts:** Finance maintains accounts (code, name, description) and can import them from CSV. A sample is in `docs/sample-chart-of-accounts.csv`.
+- **Chart of accounts:** Finance maintains accounts and can import CSV or Excel (`.xlsx` and `.xls`) on mobile and web. Choose a worksheet if needed, review or change column mappings, and confirm after validation. The import accepts up to 500 accounts per file and saves every account in one transaction. A CSV sample is in `docs/sample-chart-of-accounts.csv`.
 - **Policies:** configurable rules (for example limits and receipt requirements). A preview shows what a rule would do before it is switched on.
 - **Approvals:** expenses go to the submitter's manager, who approves or rejects with a reason. Decisions are recorded in the audit log.
 - **AI receipt reading:** a receipt photo or PDF is read for merchant, date, total, GSTIN and tax, and an account is suggested. Totals that do not add up are flagged. The employee confirms or corrects before submitting, and corrections feed an accuracy report. No data is invented: unreadable fields stay empty.

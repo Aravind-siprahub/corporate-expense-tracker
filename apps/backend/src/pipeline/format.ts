@@ -24,6 +24,8 @@ export const STATUS_WORDS: Record<string, string> = {
   DRAFT: 'draft',
   NEEDS_CONFIRMATION: 'waiting for your confirmation',
   PENDING_APPROVAL: 'pending approval',
+  PENDING_MANAGER_APPROVAL: 'pending manager approval',
+  PENDING_FINANCE_APPROVAL: 'pending finance approval',
   NEEDS_CLARIFICATION: 'needs more information',
   APPROVED: 'approved',
   REJECTED: 'rejected',

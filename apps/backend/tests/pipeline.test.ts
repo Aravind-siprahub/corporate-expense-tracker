@@ -174,7 +174,7 @@ describe('the common pipeline, end to end through the simulator', () => {
       assert.match((await send(empNo, 'YES')).replies[0], /Submitted.*Mgr/);
 
       e = await detail(emp, e.id);
-      assert.equal(e.status, 'PENDING_APPROVAL');
+      assert.equal(e.status, 'PENDING_MANAGER_APPROVAL');
       assert.equal(e.waitingFor, 'Mgr');
       assert.equal(e.amountMinor, 52_000);
       const row = await t.prisma.expense.findUnique({ where: { id: e.id } });
@@ -199,10 +199,11 @@ describe('the common pipeline, end to end through the simulator', () => {
         cgst: e.taxCgstMinor,
         sgst: e.taxSgstMinor,
         total: e.taxTotalMinor,
-        status: e.status,
         confidence: e.aiConfidence,
       });
       assert.deepEqual(pick(viaChat), pick(viaWeb));
+      assert.equal(viaChat.status, 'NEEDS_CONFIRMATION');
+      assert.equal(viaWeb.status, 'APPROVED');
       assert.equal(viaChat.sourceChannel, 'CONSOLE');
       assert.equal(viaWeb.sourceChannel, 'APP');
       await send(emp2No, 'no');
@@ -245,7 +246,7 @@ describe('the common pipeline, end to end through the simulator', () => {
       assert.equal(e.businessPurpose, 'client meeting');
       assert.equal(e.paymentMethod, 'OTHER', 'a message does not say how it was paid');
       assert.match((await send(emp2No, 'YES')).replies[0], /Submitted/);
-      assert.equal((await detail(emp2, e.id)).status, 'PENDING_APPROVAL');
+      assert.equal((await detail(emp2, e.id)).status, 'PENDING_MANAGER_APPROVAL');
     });
     it('asks for the amount when it is missing, one thing at a time', async () => {
       const ask = await send(emp2No, 'Took a taxi to the client office yesterday');
@@ -332,12 +333,13 @@ describe('the common pipeline, end to end through the simulator', () => {
       assert.match((await send(emp2No, 'YES')).replies[0], /Submitted/);
       await clearRules();
     });
-    it('with automatic approval on and nothing flagged, YES gets an immediate approval', async () => {
+    it('employee submissions still need a manager when automatic approval is enabled', async () => {
       await clearRules();
       await t.call('POST', '/corp/policies', fin.token, { name: 'Manager above 5000', type: 'APPROVAL_THRESHOLD', params: { aboveMinor: 500_000 } });
       assert.equal((await t.call('PATCH', '/corp/organization', fin.token, { autoApproveEnabled: true })).status, 200);
       await send(emp2No, 'Spent Rs 450 on a taxi for a client meeting');
-      assert.match((await send(emp2No, 'YES')).replies[0], /approved automatically/);
+      assert.match((await send(emp2No, 'YES')).replies[0], /Submitted/);
+      assert.equal((await lastExpense(emp2)).status, 'PENDING_MANAGER_APPROVAL');
       await t.call('PATCH', '/corp/organization', fin.token, { autoApproveEnabled: false });
       await clearRules();
     });

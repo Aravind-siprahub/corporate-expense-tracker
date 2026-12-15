@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "main": "index.ts",
   "scripts": {
+    "eas-build-pre-install": "node scripts/check-release.cjs",
     "start": "node scripts/start.js",
     "android": "expo run:android",
     "ios": "expo run:ios",
@@ -20,7 +21,10 @@
     "@react-navigation/native": "7",
     "@react-navigation/native-stack": "7",
     "@repo/api-client": "workspace:*",
+    "@repo/tabular-import": "workspace:*",
     "@repo/types": "workspace:*",
+    "@repo/validators": "workspace:*",
+    "@sentry/react-native": "^8.39.0",
     "@tanstack/react-query": "^5.96.2",
     "expo": "58",
     "expo-clipboard": "~58.0.4",

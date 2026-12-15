@@ -1,17 +1,16 @@
 import { useState } from 'react';
-import { Modal, Pressable, Share, Text, View } from 'react-native';
+import { Modal, Pressable, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Banknote,
   CheckCircle2,
   ChevronRight,
-  Download,
   Inbox,
   Wallet,
   X,
 } from 'lucide-react-native';
-import { api, apiText } from '../lib/api';
+import { api } from '../lib/api';
 import { dayLabel, inr, toISODate } from '../lib/format';
 import {
   PAYMENT_LABEL,
@@ -151,12 +150,11 @@ export function ReimbursementsScreen() {
   const [status, setStatus] = useState<'pending' | 'reimbursed'>('pending');
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<ReimbursementItem | null>(null);
-  const [exportError, setExportError] = useState<unknown>(null);
-  const [exporting, setExporting] = useState(false);
+  const [payoutRecorded, setPayoutRecorded] = useState(false);
 
-  const queryPath = `/corp/reimbursements?status=${status}&limit=50${
-    search.trim() ? `&q=${encodeURIComponent(search.trim())}` : ''
-  }`;
+  const filters = new URLSearchParams({ status });
+  if (search.trim()) filters.set('q', search.trim());
+  const queryPath = `/corp/reimbursements?${filters.toString()}&limit=50`;
 
   const q = useQuery({
     queryKey: ['reimbursements', status, search.trim()],
@@ -170,28 +168,12 @@ export function ReimbursementsScreen() {
     void qc.invalidateQueries({ queryKey: ['expense'] });
   };
 
-  const exportCsv = async () => {
-    setExportError(null);
-    setExporting(true);
-    try {
-      const csv = await apiText(`/corp/reimbursements/export?status=${status}`);
-      await Share.share({
-        title: `reimbursements-${status}.csv`,
-        message: csv,
-      });
-    } catch (err) {
-      setExportError(err);
-    } finally {
-      setExporting(false);
-    }
-  };
-
   const items = q.data?.items ?? [];
   const totalCount = q.data?.total ?? 0;
   const totalAmountMinor = q.data?.totalAmountMinor ?? 0;
 
   const subtitle = isFinance
-    ? 'Record bank/UTR payouts for approved expenses and export payroll reports'
+    ? 'Record and track payouts for approved expenses'
     : role === 'MANAGER'
       ? 'Track payout status for your approved expenses and your team’s'
       : 'Track payout status and bank references for your approved expenses';
@@ -202,27 +184,17 @@ export function ReimbursementsScreen() {
       subtitle={subtitle}
       onRefresh={() => q.refetch()}
       refreshing={q.isRefetching}
-      action={
-        isFinance ? (
-          <Btn
-            label={exporting ? 'Exporting…' : 'Export CSV'}
-            variant="ghost"
-            icon={Download}
-            disabled={exporting}
-            onPress={() => void exportCsv()}
-          />
-        ) : undefined
-      }
     >
-      <Notice error={q.error ?? exportError} />
+      <Notice error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />
+      {payoutRecorded && <Notice tone="success" onDismiss={() => setPayoutRecorded(false)}>Reimbursement recorded.</Notice>}
 
-      <StatCard
+      {q.data && <StatCard
         label={status === 'pending' ? 'Awaiting reimbursement' : 'Reimbursed total'}
         value={inr(totalAmountMinor)}
         tone={status === 'pending' ? 'amber' : 'green'}
         icon={status === 'pending' ? Wallet : Banknote}
         hint={`${totalCount} approved ${totalCount === 1 ? 'expense' : 'expenses'}`}
-      />
+      />}
 
       <View className="flex-row gap-2">
         <Chip
@@ -238,24 +210,26 @@ export function ReimbursementsScreen() {
       </View>
 
       <Field
+        accessibilityLabel="Search reimbursements"
         value={search}
         onChangeText={setSearch}
+        maxLength={100}
         placeholder="Search merchant or UTR reference…"
       />
 
       {q.isLoading ? (
         <Loading />
-      ) : items.length === 0 ? (
+      ) : q.isError && !q.data ? null : items.length === 0 ? (
         <Panel>
           <EmptyState
             icon={status === 'pending' ? CheckCircle2 : Inbox}
             title={
-              status === 'pending'
+              search.trim() ? 'No reimbursements match your search' : status === 'pending'
                 ? 'No approved expenses awaiting reimbursement'
                 : 'No reimbursed expenses yet'
             }
             text={
-              status === 'pending'
+              search.trim() ? 'Try another merchant name or payment reference.' : status === 'pending'
                 ? 'Once expenses are approved, they appear here until paid out.'
                 : 'Completed payouts and UTR references appear here.'
             }
@@ -318,7 +292,7 @@ export function ReimbursementsScreen() {
                   <Btn
                     label="Mark reimbursed"
                     icon={Banknote}
-                    onPress={() => setSelected(item)}
+                    onPress={() => { setPayoutRecorded(false); setSelected(item); }}
                   />
                 </View>
               )}
@@ -331,7 +305,7 @@ export function ReimbursementsScreen() {
         <MarkReimbursedModal
           item={selected}
           onClose={() => setSelected(null)}
-          onSaved={refresh}
+          onSaved={() => { setPayoutRecorded(true); refresh(); }}
         />
       ) : null}
     </Screen>

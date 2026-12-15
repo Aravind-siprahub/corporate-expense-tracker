@@ -22,6 +22,7 @@
       "softwareKeyboardLayoutMode": "resize"
     },
     "plugins": [
+      "@sentry/react-native/expo",
       "expo-secure-store",
       "expo-status-bar",
       [
@@ -38,7 +39,8 @@
         "expo-image-picker",
         {
           "cameraPermission": "Allow Expense Tracker to use the camera to photograph receipts.",
-          "photosPermission": "Allow Expense Tracker to choose receipt pictures from your gallery."
+          "photosPermission": "Allow Expense Tracker to choose receipt pictures from your gallery.",
+          "microphonePermission": false
         }
       ]
     ],

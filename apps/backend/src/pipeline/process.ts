@@ -289,6 +289,7 @@ async function handleReceipt(ctx: Ctx, attachment: { filename?: string; ref: Rec
       });
       ctx.say('Receipt attached.');
       const fresh = (await loadOwned(ctx, waiting.id))!;
+      if (ctx.actor.role === 'MANAGER') return confirmDraft(ctx, fresh, { automatic: true });
       return show(ctx, fresh);
     }
   }
@@ -304,6 +305,10 @@ async function handleReceipt(ctx: Ctx, attachment: { filename?: string; ref: Rec
   if (state?.kind === 'AWAITING_CONFIRMATION' && state.expenseId && state.expenseId !== expense.id) {
     const earlier = await loadOwned(ctx, state.expenseId);
     if (earlier && earlier.status === 'NEEDS_CONFIRMATION') ctx.say(EARLIER_DRAFT_WAITING(`${earlier.merchant}, ${inr(earlier.amountMinor)}`));
+  }
+  if (expense.status === 'APPROVED') {
+    await clearState(ctx);
+    return announceSubmission(ctx, expense);
   }
   await setState(ctx, 'AWAITING_CONFIRMATION', expense.id);
   const flags = ((expense.aiExtractedJson ?? {}) as { flags?: string[] }).flags ?? [];
@@ -535,10 +540,10 @@ async function handleEditValue(ctx: Ctx, expenseId: string, field: EditField, te
 // ── Confirm ─────────────────────────────────────────────────────────────────
 
 /** Submits the draft (company rules and approval routing are the same code as the app) and says what happened, truthfully. */
-async function confirmDraft(ctx: Ctx, current: ExpenseRow) {
+async function confirmDraft(ctx: Ctx, current: ExpenseRow, options?: { automatic: boolean }) {
   let done: ExpenseRow;
   try {
-    done = await submitExpense(ctx.actor, current);
+    done = await submitExpense(ctx.actor, current, options);
   } catch (e) {
     // Never a success message when it did not succeed. On WhatsApp the employee is offered the way out right here.
     if (ctx.interactive && e instanceof HttpError && e.status < 500) {
@@ -549,13 +554,16 @@ async function confirmDraft(ctx: Ctx, current: ExpenseRow) {
     throw e;
   }
   await clearStateFor(ctx, current.id);
+  return announceSubmission(ctx, done);
+}
 
+async function announceSubmission(ctx: Ctx, done: ExpenseRow) {
   const approver = done.approverId
     ? await prisma.orgMember.findUnique({ where: { id: done.approverId }, select: { role: true, user: { select: { name: true } } } })
     : null;
 
   if (!ctx.interactive) {
-    if (done.status === 'APPROVED') return void ctx.say('Submitted, and approved automatically because it is within company policy.');
+    if (done.status === 'APPROVED') return void ctx.say('Submitted and approved automatically.');
     return void ctx.say(`Submitted. It is waiting for ${approver ? approver.user.name : 'the finance team'} to approve. I will tell you when it is decided.`);
   }
 
@@ -645,6 +653,10 @@ async function createFromParts(ctx: Ctx, p: Parts) {
       },
       source,
     );
+  }
+  if (expense.status === 'APPROVED') {
+    await clearState(ctx);
+    return announceSubmission(ctx, expense);
   }
   await setState(ctx, 'AWAITING_CONFIRMATION', expense.id);
   await show(ctx, expense, { ignoredInstructions: (p.flags ?? []).includes('PROMPT_INJECTION') });

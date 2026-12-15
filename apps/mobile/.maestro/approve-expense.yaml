@@ -1,0 +1,28 @@
+appId: com.corpexpense.tracker.mobile
+---
+- runFlow: sign-in.yaml
+- tapOn: "Approvals"
+- scrollUntilVisible:
+    element: ${STAGING_MERCHANT}
+- tapOn: ${STAGING_MERCHANT}
+- scrollUntilVisible:
+    element: "Approve and send to finance"
+- tapOn: "Approve and send to finance"
+- extendedWaitUntil:
+    visible: "Pending finance approval"
+    timeout: 60000
+- runFlow:
+    file: sign-in.yaml
+    env:
+      STAGING_EMAIL: ${STAGING_FINANCE_EMAIL}
+      STAGING_PASSWORD: ${STAGING_FINANCE_PASSWORD}
+- tapOn: "Approvals"
+- scrollUntilVisible:
+    element: ${STAGING_MERCHANT}
+- tapOn: ${STAGING_MERCHANT}
+- scrollUntilVisible:
+    element: "Approve"
+- tapOn: "Approve"
+- extendedWaitUntil:
+    visible: "Approved"
+    timeout: 60000

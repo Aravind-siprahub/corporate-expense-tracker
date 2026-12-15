@@ -8,11 +8,10 @@ export interface RoutingMember {
   role: OrgRole;
 }
 
-export type Route = { kind: 'AUTO' } | { kind: 'MANAGER'; approverId: string } | { kind: 'FINANCE' };
+export type Route = { kind: 'AUTO'; reason?: 'SOLE_FINANCE_ADMIN' | 'MANAGER_RECEIPT' } | { kind: 'MANAGER'; approverId: string | null } | { kind: 'FINANCE' };
 
 /**
- * The first active manager (or finance admin) above the submitter. A person who left, or who is only an
- * employee by role, is skipped and the search continues up the chain. Never the submitter.
+ * Find the first active manager above the submitter. Finance admins cannot fill the manager stage.
  */
 export function findManagerApprover(members: Map<string, RoutingMember>, submitterId: string): string | null {
   const seen = new Set<string>([submitterId]);
@@ -21,7 +20,7 @@ export function findManagerApprover(members: Map<string, RoutingMember>, submitt
     seen.add(cur);
     const m = members.get(cur);
     if (!m) return null;
-    if (m.active && (m.role === 'MANAGER' || m.role === 'FINANCE_ADMIN')) return m.id;
+    if (m.active && m.role === 'MANAGER') return m.id;
     cur = m.managerId;
   }
   return null;
@@ -30,6 +29,7 @@ export function findManagerApprover(members: Map<string, RoutingMember>, submitt
 export interface RouteInput {
   submitterId: string;
   members: Map<string, RoutingMember>;
+  hasReceipt?: boolean;
   needsReview: boolean;
   anyThresholdExceeded: boolean;
   autoApproveEnabled: boolean;
@@ -38,31 +38,54 @@ export interface RouteInput {
 }
 
 /**
- * Automatic approval happens only when ALL of these hold: it is switched on for the organisation, a threshold exists
- * (otherwise "below every threshold" would mean nothing), no rule needs a review, and no threshold is exceeded.
- * Everything else goes to the nearest manager above the submitter, or to the finance team when there is none.
+ * Manager receipts are approved by the system after the normal submission validation.
  */
 export function route(i: RouteInput): Route {
-  if (i.autoApproveEnabled && i.hasActiveThreshold && !i.needsReview && !i.anyThresholdExceeded) return { kind: 'AUTO' };
-  const manager = findManagerApprover(i.members, i.submitterId);
-  return manager ? { kind: 'MANAGER', approverId: manager } : { kind: 'FINANCE' };
+  const submitter = i.members.get(i.submitterId);
+  if (!submitter || submitter.role === 'EMPLOYEE') {
+    return { kind: 'MANAGER', approverId: findManagerApprover(i.members, i.submitterId) };
+  }
+  if (submitter.role === 'MANAGER') return i.hasReceipt ? { kind: 'AUTO', reason: 'MANAGER_RECEIPT' } : { kind: 'FINANCE' };
+  const clean = !i.needsReview && !i.anyThresholdExceeded;
+  if (clean && i.autoApproveEnabled && i.hasActiveThreshold) return { kind: 'AUTO' };
+  if (clean && submitter.active &&
+    !Array.from(i.members.values()).some((member) =>
+      member.id !== i.submitterId && member.active && member.role === 'FINANCE_ADMIN'
+    )) {
+    return { kind: 'AUTO', reason: 'SOLE_FINANCE_ADMIN' };
+  }
+  return { kind: 'FINANCE' };
 }
 
 export type DecideCheck = { ok: true; tier: 'MANAGER' | 'FINANCE' } | { ok: false; reason: 'SELF' | 'NOT_APPROVER' };
 
-/**
- * May this person decide this expense? Never their own. Otherwise: any finance admin, the person it was routed to,
- * or the submitter's current manager.
- */
+export type ApprovalStage = 'PENDING_MANAGER_APPROVAL' | 'PENDING_FINANCE_APPROVAL';
+
+export function decisionStatus(
+  decision: 'APPROVED' | 'REJECTED' | 'NEEDS_CLARIFICATION',
+  tier: 'MANAGER' | 'FINANCE',
+  hasReceipt: boolean,
+) {
+  return decision === 'APPROVED' && tier === 'MANAGER' && !hasReceipt ? 'PENDING_FINANCE_APPROVAL' : decision;
+}
+
+export function approvalStage(status: string, submitterRole: OrgRole): ApprovalStage | null {
+  if (status === 'PENDING_MANAGER_APPROVAL' || status === 'PENDING_FINANCE_APPROVAL') return status;
+  if (status === 'PENDING_APPROVAL') return submitterRole === 'EMPLOYEE' ? 'PENDING_MANAGER_APPROVAL' : 'PENDING_FINANCE_APPROVAL';
+  return null;
+}
+
+/** The stage and assignment determine who can decide. The submitter can never decide. */
 export function canDecide(a: {
   actor: { id: string; role: OrgRole };
   submitterId: string;
-  submitterManagerId: string | null;
+  stage: ApprovalStage | null;
   approverId: string | null;
 }): DecideCheck {
   if (a.actor.id === a.submitterId) return { ok: false, reason: 'SELF' };
-  if (a.actor.role === 'FINANCE_ADMIN') return { ok: true, tier: 'FINANCE' };
-  if (a.actor.role === 'MANAGER' && (a.approverId === a.actor.id || a.submitterManagerId === a.actor.id)) {
+  if (a.stage === 'PENDING_FINANCE_APPROVAL' && a.actor.role === 'FINANCE_ADMIN' &&
+    (!a.approverId || a.approverId === a.actor.id)) return { ok: true, tier: 'FINANCE' };
+  if (a.stage === 'PENDING_MANAGER_APPROVAL' && a.actor.role === 'MANAGER' && a.approverId === a.actor.id) {
     return { ok: true, tier: 'MANAGER' };
   }
   return { ok: false, reason: 'NOT_APPROVER' };

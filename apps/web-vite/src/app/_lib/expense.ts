@@ -4,6 +4,8 @@ export type ExpenseStatus =
   | 'DRAFT'
   | 'NEEDS_CONFIRMATION'
   | 'PENDING_APPROVAL'
+  | 'PENDING_MANAGER_APPROVAL'
+  | 'PENDING_FINANCE_APPROVAL'
   | 'NEEDS_CLARIFICATION'
   | 'APPROVED'
   | 'REJECTED'
@@ -13,6 +15,8 @@ export const STATUS_LABEL: Record<ExpenseStatus, string> = {
   DRAFT: 'Draft',
   NEEDS_CONFIRMATION: 'Needs your confirmation',
   PENDING_APPROVAL: 'Pending approval',
+  PENDING_MANAGER_APPROVAL: 'Pending manager approval',
+  PENDING_FINANCE_APPROVAL: 'Pending finance approval',
   NEEDS_CLARIFICATION: 'Needs clarification',
   APPROVED: 'Approved',
   REJECTED: 'Rejected',
@@ -23,6 +27,8 @@ export const STATUS_TONE: Record<ExpenseStatus, Tone> = {
   DRAFT: 'slate',
   NEEDS_CONFIRMATION: 'amber',
   PENDING_APPROVAL: 'blue',
+  PENDING_MANAGER_APPROVAL: 'blue',
+  PENDING_FINANCE_APPROVAL: 'purple',
   NEEDS_CLARIFICATION: 'amber',
   APPROVED: 'green',
   REJECTED: 'red',
@@ -96,6 +102,7 @@ export interface ApprovalRecord {
 }
 
 export interface ExpenseDetail extends ExpenseRow {
+  approvalStage?: 'PENDING_MANAGER_APPROVAL' | 'PENDING_FINANCE_APPROVAL' | null;
   /** A short readable reference (EXP-XXXXXXXX), the same one WhatsApp messages use. */
   reference?: string;
   canDecide: boolean;
@@ -107,7 +114,7 @@ export interface ExpenseDetail extends ExpenseRow {
   timeline: { at: string; action: string; actor: string; before: unknown; after: unknown }[];
 }
 
-export const EDITABLE: ExpenseStatus[] = ['DRAFT', 'NEEDS_CONFIRMATION', 'PENDING_APPROVAL', 'NEEDS_CLARIFICATION'];
+export const EDITABLE: ExpenseStatus[] = ['DRAFT', 'NEEDS_CONFIRMATION', 'PENDING_APPROVAL', 'PENDING_MANAGER_APPROVAL', 'PENDING_FINANCE_APPROVAL', 'NEEDS_CLARIFICATION'];
 
 export const ACTION_LABEL: Record<string, string> = {
   'expense.created': 'Created',
@@ -118,6 +125,8 @@ export const ACTION_LABEL: Record<string, string> = {
   'expense.confirmed': 'Confirmed the details',
   'expense.discarded': 'Discarded',
   'expense.routed': 'Sent for approval',
+  'expense.manager_approved': 'Manager approved · sent to finance',
+  'expense.reviewer_assigned': 'Approval reviewer assigned',
   'expense.approved': 'Approved',
   'expense.rejected': 'Rejected',
   'expense.clarification_requested': 'Question asked',

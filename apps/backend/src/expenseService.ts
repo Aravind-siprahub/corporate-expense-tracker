@@ -12,7 +12,7 @@ import type { Evaluation } from './policyEngine';
 import { applyRouting, notifyRouted } from './approvalService';
 import type { Route } from './approvalRouting';
 import { computeCorrections } from './aiCorrections';
-import { canEdit, canTransition, keyFieldsChanged, statusAfterEdit, type ExpenseStatus } from './expenseState';
+import { canEdit, canTransition, statusAfterEdit, type ExpenseStatus } from './expenseState';
 
 export const expenseInclude = {
   submitter: { include: { user: { select: { name: true, email: true } } } },
@@ -127,7 +127,7 @@ export interface Source {
 
 // ── Create NEEDS_CONFIRMATION from a receipt reading ────────────────────────
 // Stores the AI-extracted values separately from what the employee enters or later corrects (for accuracy measurement).
-// Never submits and never triggers policy/approval routing: the employee confirms first.
+// Manager receipts are submitted as soon as the expense has valid details.
 export async function createFromReceipt(
   actor: Actor,
   body: ReturnType<typeof CreateExpenseFromReceiptSchema.parse>,
@@ -141,7 +141,15 @@ export async function createFromReceipt(
   if (receipt.uploaderId !== memberId) {
     throw new HttpError(403, 'Only the person who uploaded this receipt can create an expense from it');
   }
-  if (receipt.expenseId) throw new HttpError(409, 'This receipt is already linked to an expense');
+  if (receipt.expenseId) {
+    if (actor.role !== 'MANAGER') throw new HttpError(409, 'This receipt is already linked to an expense');
+    const existing = await prisma.expense.findFirst({
+      where: { id: receipt.expenseId, organizationId: orgId, submitterId: memberId },
+      include,
+    });
+    if (!existing) throw new HttpError(409, 'This receipt is already linked to an expense');
+    return submitManagerReceipt(actor, existing);
+  }
 
   const parsedExtraction = receipt.extractedJson ? ReceiptExtractionResultSchema.safeParse(receipt.extractedJson) : null;
   const ext = parsedExtraction?.success ? parsedExtraction.data : null;
@@ -192,7 +200,7 @@ export async function createFromReceipt(
     ? { model: receipt.extractionModel, fields: ext.fields, suggestedAccount: ext.suggestedAccount, flags: ext.flags }
     : null;
 
-  return prisma.$transaction(async (tx) => {
+  const expense = await prisma.$transaction(async (tx) => {
     const e = await tx.expense.create({
       data: {
         organizationId: orgId,
@@ -218,7 +226,11 @@ export async function createFromReceipt(
         aiExtractedJson: (aiSnapshot ?? undefined) as Prisma.InputJsonValue | undefined,
       },
     });
-    await tx.receipt.update({ where: { id: receipt.id }, data: { expenseId: e.id } });
+    const attached = await tx.receipt.updateMany({
+      where: { id: receipt.id, organizationId: orgId, uploaderId: memberId, expenseId: null },
+      data: { expenseId: e.id },
+    });
+    if (!attached.count) throw new HttpError(409, 'This receipt is already linked to an expense');
     const full = await tx.expense.findUniqueOrThrow({ where: { id: e.id }, include });
     await audit(tx, {
       orgId,
@@ -231,6 +243,20 @@ export async function createFromReceipt(
     });
     return full;
   });
+  return submitManagerReceipt(actor, expense);
+}
+
+async function submitManagerReceipt(actor: Actor, expense: ExpenseRow): Promise<ExpenseRow> {
+  if (actor.role !== 'MANAGER' || (expense.status !== 'NEEDS_CONFIRMATION' && !canRetryManagerReceipt(actor, expense))) {
+    return expense;
+  }
+  try {
+    return await submitExpense(actor, expense, { automatic: true });
+  } catch (error) {
+    // Keep the draft available for correction if an organization policy blocks submission.
+    if (error instanceof HttpError && error.status === 422) return expense;
+    throw error;
+  }
 }
 
 // ── Create NEEDS_CONFIRMATION from a typed message ("Spent ₹450 on a taxi for a client meeting") ──
@@ -317,18 +343,18 @@ export async function editExpense(actor: Actor, current: ExpenseRow, body: Recor
     );
     assertNotBlocked(evaluation);
   }
-  const approvalReset =
-    (current.status === 'PENDING_APPROVAL' && keyFieldsChanged(changed)) || current.status === 'NEEDS_CLARIFICATION';
+  // A reviewer must see the current version, even if the edit only changed invoice or GST details.
+  const approvalReset = evaluation !== null;
 
   let resubmitPlan: Route | null = null;
   const updated = await prisma.$transaction(async (tx) => {
     // The status guard makes a concurrent withdraw or decision win over this edit.
     const r = await tx.expense.updateMany({
-      where: { id: current.id, organizationId: orgId, status: current.status },
+      where: { id: current.id, organizationId: orgId, status: current.status, updatedAt: current.updatedAt },
       data: {
         ...Object.fromEntries(changed.map((k) => [k, k === 'expenseDate' ? toDate(body[k] as string) : body[k]])),
         status: nextStatus,
-        ...(nextStatus === 'PENDING_APPROVAL' && current.status !== 'PENDING_APPROVAL' ? { submittedAt: new Date() } : {}),
+        ...(approvalReset ? { submittedAt: new Date(), approverId: null } : {}),
       },
     });
     if (!r.count) throw new HttpError(409, 'This expense changed while you were editing. Reload and try again.');
@@ -344,8 +370,8 @@ export async function editExpense(actor: Actor, current: ExpenseRow, body: Recor
       after: { ...Object.fromEntries(changed.map((k) => [k, body[k] ?? null])), status: e.status, approvalReset },
       ip: actor.ip,
     });
-    if (current.status === 'NEEDS_CLARIFICATION' && evaluation) {
-      // Answering a clarification request sends it back to the approver (or approves it, if nothing needs a person).
+    if (evaluation) {
+      // Edits restart the approval route and retain the previous decisions in history.
       resubmitPlan = await applyRouting(tx, {
         orgId,
         expenseId: current.id,
@@ -365,10 +391,17 @@ export async function editExpense(actor: Actor, current: ExpenseRow, body: Recor
 // ── Submit for approval ─────────────────────────────────────────────────────
 // Checks the company rules first (a BLOCK rule leaves the expense as it was), records what the employee corrected on an
 // AI-read expense, then routes it to an approver or approves it automatically.
-export async function submitExpense(actor: Actor, current: ExpenseRow): Promise<ExpenseRow> {
+export function canRetryManagerReceipt(actor: Actor, expense: ExpenseRow) {
+  return actor.role === 'MANAGER' && expense.submitterId === actor.memberId && expense.organizationId === actor.orgId &&
+    !expense.approverId && expense.receipts.length > 0 &&
+    (expense.status === 'PENDING_FINANCE_APPROVAL' || expense.status === 'PENDING_APPROVAL');
+}
+
+export async function submitExpense(actor: Actor, current: ExpenseRow, { automatic = false } = {}): Promise<ExpenseRow> {
   const orgId = actor.orgId;
   const to: ExpenseStatus = 'PENDING_APPROVAL';
-  if (!canTransition(current.status, to)) {
+  const retryManagerReceipt = canRetryManagerReceipt(actor, current);
+  if (!canTransition(current.status, to) && !retryManagerReceipt) {
     throw new HttpError(409, `An expense that is ${current.status.toLowerCase().replace(/_/g, ' ')} cannot be submitted`);
   }
   const evaluation: Evaluation = await checkExpense(
@@ -403,11 +436,32 @@ export async function submitExpense(actor: Actor, current: ExpenseRow): Promise<
 
   let plan: Route | null = null;
   const result = await prisma.$transaction(async (tx) => {
+    const hashes = [...new Set(current.receipts.map((receipt) => receipt.sha256))].sort();
+    for (const hash of hashes) {
+      // Same submitter and file bytes serialize even when the receipt was uploaded twice.
+      const key = JSON.stringify([orgId, current.submitterId, hash]);
+      await tx.$queryRaw`SELECT true FROM pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
+    }
+    if (hashes.length) {
+      const duplicate = await tx.receipt.findFirst({
+        where: {
+          organizationId: orgId,
+          sha256: { in: hashes },
+          expense: {
+            id: { not: current.id },
+            submitterId: current.submitterId,
+            status: { notIn: ['DRAFT', 'NEEDS_CONFIRMATION', 'REJECTED', 'WITHDRAWN'] },
+          },
+        },
+        select: { id: true },
+      });
+      if (duplicate) throw new HttpError(409, 'You already submitted this receipt on another expense.');
+    }
     const r = await tx.expense.updateMany({
-      where: { id: current.id, organizationId: orgId, status: current.status },
+      where: { id: current.id, organizationId: orgId, status: current.status, approverId: current.approverId, updatedAt: current.updatedAt },
       data: {
         status: to,
-        submittedAt: new Date(),
+        submittedAt: retryManagerReceipt ? current.submittedAt ?? new Date() : new Date(),
         ...(corrections ? { aiCorrections: corrections as unknown as Prisma.InputJsonValue } : {}),
       },
     });
@@ -420,7 +474,11 @@ export async function submitExpense(actor: Actor, current: ExpenseRow): Promise<
         action: 'expense.confirmed',
         entityType: 'Expense',
         entityId: current.id,
-        after: { correctedFields: corrections.corrected.map((c) => c.field), accountAccepted: corrections.account.accepted },
+        after: {
+          correctedFields: corrections.corrected.map((c) => c.field),
+          accountAccepted: corrections.account.accepted,
+          ...(automatic ? { automatic: true } : {}),
+        },
         ip: actor.ip,
       });
     }
@@ -431,13 +489,14 @@ export async function submitExpense(actor: Actor, current: ExpenseRow): Promise<
       entityType: 'Expense',
       entityId: current.id,
       before: { status: current.status },
-      after: { status: to },
+      after: { status: to, ...(automatic || retryManagerReceipt ? { automatic: true } : {}) },
       ip: actor.ip,
     });
     plan = await applyRouting(tx, {
       orgId,
       expenseId: current.id,
       submitterId: current.submitterId,
+      retryManagerReceipt,
       evaluation,
       actorId: actor.memberId,
       ip: actor.ip,

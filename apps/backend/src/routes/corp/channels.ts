@@ -8,6 +8,9 @@ import { mask } from '../../channels/linking';
 import { ensureDemoIdentityForMember, isDemoIdentity } from '../../channels/demoAuth';
 import { simulatorEnabled } from '../../channels/types';
 import { linkMessage, whatsappBusinessNumber, whatsappLinkUrl } from '../../channels/whatsappNumber';
+import { emailConfigured } from '../../channels/email';
+import { slackConfigured } from '../../channels/slack';
+import { whatsappConfigured } from '../../channels/whatsapp';
 
 export const channels = Router();
 
@@ -23,7 +26,19 @@ channels.get(
       where: { organizationId: req.ctx.orgId, memberId: req.ctx.memberId },
       orderBy: { createdAt: 'asc' },
     });
-    res.json(rows.map((r) => ({ id: r.id, channel: r.channel, account: mask(r.externalId), verifiedAt: r.verifiedAt, managed: isDemoIdentity(r.externalId) })));
+    const accounts = rows.map((r) => ({ id: r.id, channel: r.channel, account: mask(r.externalId), verifiedAt: r.verifiedAt, managed: isDemoIdentity(r.externalId) }));
+    if (req.query.includeAvailability === 'true') {
+      res.json({
+        accounts,
+        available: {
+          WHATSAPP: whatsappConfigured() && Boolean(process.env.WHATSAPP_ACCESS_TOKEN?.trim() && process.env.WHATSAPP_PHONE_NUMBER_ID?.trim()),
+          SLACK: slackConfigured() && Boolean(process.env.SLACK_BOT_TOKEN?.trim()),
+          EMAIL: emailConfigured(),
+        },
+      });
+      return;
+    }
+    res.json(accounts);
   }),
 );
 

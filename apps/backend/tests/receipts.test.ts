@@ -81,6 +81,122 @@ describe('receipt upload, AI extraction, from-receipt, and RECEIPT_REQUIRED_ABOV
 
   after(async () => t.close());
 
+  it('submits one copy and makes the assigned manager approval final', async () => {
+    const file = makePng('approval workflow receipt');
+    const drafts = [];
+    for (const name of ['workflow.png', 'workflow-copy.png']) {
+      const receipt = await uploadFile(t.baseUrl, emp.token, file, name, 'image/png');
+      assert.equal(receipt.status, 201);
+      const draft = await t.call('POST', '/corp/expenses/from-receipt', emp.token, {
+        receiptId: receipt.body.id,
+        amountMinor: 50_000,
+        businessPurpose: 'Receipt approval workflow test',
+      });
+      assert.equal(draft.status, 201);
+      assert.equal(draft.body.status, 'NEEDS_CONFIRMATION');
+      drafts.push(draft.body.id as string);
+    }
+    const submitted = await Promise.all(drafts.map((id) => t.call('POST', `/corp/expenses/${id}/submit`, emp.token)));
+    assert.deepEqual(submitted.map((r) => r.status).sort(), [200, 409]);
+    const [winner] = submitted.filter((r) => r.status === 200);
+    assert.equal(winner.body.status, 'PENDING_MANAGER_APPROVAL');
+    const decision = `/corp/approvals/${winner.body.id}/decision`;
+    const approve = { decision: 'APPROVED' };
+    assert.equal((await t.call('POST', decision, fin.token, approve)).status, 403);
+    assert.equal((await t.call('POST', decision, emp.token, approve)).status, 403);
+    const managerInbox = (await t.call('GET', '/corp/notifications', mgr.token)).body.items;
+    assert.ok(managerInbox.some((item: { type: string; expenseId: string }) => item.type === 'ROUTED' && item.expenseId === winner.body.id));
+    assert.equal((await t.call('POST', decision, mgr.token, approve)).body.status, 'APPROVED');
+    assert.equal((await t.call('POST', decision, fin.token, approve)).status, 409);
+    const employeeInbox = (await t.call('GET', '/corp/notifications', emp.token)).body.items;
+    assert.ok(employeeInbox.some((item: { type: string; expenseId: string }) => item.type === 'APPROVED' && item.expenseId === winner.body.id));
+  });
+
+  it('automatically approves a manager receipt and notifies finance', async () => {
+    const receipt = await uploadFile(t.baseUrl, mgr.token, makePng('manager workflow receipt'), 'manager.png', 'image/png');
+    assert.equal(receipt.status, 201);
+    const draft = await t.call('POST', '/corp/expenses/from-receipt', mgr.token, {
+      receiptId: receipt.body.id,
+      amountMinor: 50_000,
+      businessPurpose: 'Manager receipt approval workflow test',
+    });
+    assert.equal(draft.status, 201);
+    assert.equal(draft.body.status, 'APPROVED');
+    const retry = await t.call('POST', '/corp/expenses/from-receipt', mgr.token, { receiptId: receipt.body.id });
+    assert.equal(retry.body.id, draft.body.id);
+    assert.equal(retry.body.status, 'APPROVED');
+    assert.equal(await t.prisma.approval.count({ where: { expenseId: draft.body.id } }), 1);
+    const decision = `/corp/approvals/${draft.body.id}/decision`;
+    assert.equal((await t.call('POST', decision, mgr.token, { decision: 'APPROVED' })).status, 403);
+    assert.equal((await t.call('POST', decision, fin.token, { decision: 'APPROVED' })).status, 409);
+    const inbox = (await t.call('GET', '/corp/notifications', fin.token)).body.items;
+    assert.ok(inbox.some((item: { type: string; expenseId: string }) => item.type === 'MANAGER_RECEIPT_APPROVED' && item.expenseId === draft.body.id));
+    const detail = await t.call('GET', `/corp/expenses/${draft.body.id}`, fin.token);
+    assert.equal(detail.body.approvals[0].tier, 'SYSTEM');
+    assert.equal(detail.body.receipts[0].id, receipt.body.id);
+    assert.equal((await t.call('GET', `/corp/receipts/${receipt.body.id}/file`, fin.token)).status, 200);
+    const approvedList = await t.call('GET', '/corp/expenses?scope=all&status=APPROVED&limit=100', fin.token);
+    assert.ok(approvedList.body.items.some((item: { id: string }) => item.id === draft.body.id));
+    const audit = await t.prisma.auditLog.findFirst({ where: { entityId: draft.body.id, action: 'expense.auto_approved' } });
+    assert.equal(audit?.after.reason, 'MANAGER_RECEIPT');
+  });
+
+  it('notifies the employee when the assigned manager rejects a receipt', async () => {
+    const receipt = await uploadFile(t.baseUrl, emp.token, makePng('rejection workflow receipt'), 'rejection.png', 'image/png');
+    assert.equal(receipt.status, 201);
+    const draft = await t.call('POST', '/corp/expenses/from-receipt', emp.token, {
+      receiptId: receipt.body.id, amountMinor: 50_000, businessPurpose: 'Receipt rejection workflow',
+    });
+    assert.equal(draft.status, 201);
+    const id = draft.body.id;
+    assert.equal((await t.call('POST', `/corp/expenses/${id}/submit`, emp.token)).body.status, 'PENDING_MANAGER_APPROVAL');
+    const path = `/corp/approvals/${id}/decision`;
+    assert.equal((await t.call('POST', path, mgr.token, { decision: 'REJECTED' })).status, 400);
+    const comment = 'Receipt is for personal travel';
+    assert.equal((await t.call('POST', path, mgr.token, { decision: 'REJECTED', comment })).body.status, 'REJECTED');
+    const detail = (await t.call('GET', `/corp/expenses/${id}`, emp.token)).body;
+    assert.equal(detail.approvals[0].comment, comment);
+    const inbox = (await t.call('GET', '/corp/notifications', emp.token)).body.items;
+    assert.ok(inbox.some((item: { type: string; expenseId: string }) => item.type === 'REJECTED' && item.expenseId === id));
+  });
+
+  it('keeps a manager receipt available for correction when a policy blocks it', async () => {
+    const policy = await t.call('POST', '/corp/policies', fin.token, {
+      name: 'Manager receipt test limit',
+      type: 'PER_EXPENSE_LIMIT',
+      params: { maxAmountMinor: 10_000 },
+      severity: 'BLOCK',
+    });
+    assert.equal(policy.status, 201);
+    let expenseId: string | undefined;
+    try {
+      const receipt = await uploadFile(t.baseUrl, mgr.token, makePng('policy blocked manager receipt'), 'blocked.png', 'image/png');
+      assert.equal(receipt.status, 201);
+      const expense = await t.call('POST', '/corp/expenses/from-receipt', mgr.token, {
+        receiptId: receipt.body.id, amountMinor: 50_000, businessPurpose: 'Manager receipt policy test',
+      });
+      assert.equal(expense.status, 201);
+      assert.equal(expense.body.status, 'NEEDS_CONFIRMATION');
+      expenseId = expense.body.id;
+      const detail = await t.call('GET', `/corp/expenses/${expense.body.id}`, mgr.token);
+      assert.equal(detail.body.policyCheck.blocked, true);
+      assert.equal(detail.body.approvals.length, 0);
+    } finally {
+      await t.call('PATCH', `/corp/policies/${policy.body.id}`, fin.token, { active: false });
+    }
+    assert.ok(expenseId);
+    await t.prisma.expense.update({
+      where: { id: expenseId },
+      data: { status: 'PENDING_FINANCE_APPROVAL', submittedAt: new Date() },
+    });
+    const pending = await t.call('GET', `/corp/expenses/${expenseId}`, mgr.token);
+    assert.equal(pending.body.canRetryManagerReceipt, true);
+    assert.equal((await t.call('POST', `/corp/expenses/${expenseId}/submit`, fin.token)).status, 403);
+    const recovered = await t.call('POST', `/corp/expenses/${expenseId}/submit`, mgr.token);
+    assert.equal(recovered.body.status, 'APPROVED');
+    assert.equal(await t.prisma.approval.count({ where: { expenseId, tier: 'SYSTEM' } }), 1);
+  });
+
   describe('authentication and upload validation (content sniffing, size, PDF pages)', () => {
     it('rejects unauthenticated requests with 401', async () => {
       const r = await uploadFile(t.baseUrl, null, makeJpeg(), 'receipt.jpg');
@@ -304,7 +420,7 @@ describe('receipt upload, AI extraction, from-receipt, and RECEIPT_REQUIRED_ABOV
       // Submitting the NEEDS_CONFIRMATION expense succeeds (200) and moves it to PENDING_APPROVAL
       const submitted = await t.call('POST', `/corp/expenses/${fromRec.body.id}/submit`, emp.token);
       assert.equal(submitted.status, 200, JSON.stringify(submitted.body));
-      assert.equal(submitted.body.status, 'PENDING_APPROVAL');
+      assert.equal(submitted.body.status, 'PENDING_MANAGER_APPROVAL');
 
       // Clean up the policy rule
       await t.call('PATCH', `/corp/policies/${pol.body.id}`, fin.token, { active: false });

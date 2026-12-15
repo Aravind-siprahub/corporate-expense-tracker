@@ -1,0 +1,16 @@
+appId: com.corpexpense.tracker.mobile
+---
+- launchApp:
+    clearState: true
+- assertVisible: "Welcome back"
+- tapOn: "Log In"
+- assertVisible: "Enter a valid email address."
+- tapOn: "Email"
+- inputText: ${STAGING_EMAIL}
+- tapOn: "Password"
+- inputText: ${STAGING_PASSWORD}
+- hideKeyboard
+- tapOn: "Log In"
+- extendedWaitUntil:
+    visible: "Expenses"
+    timeout: 90000

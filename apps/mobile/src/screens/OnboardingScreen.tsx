@@ -16,12 +16,22 @@ export function OnboardingScreen({ name }: { name: string }) {
   const qc = useQueryClient();
   const { signOut } = useSession();
   const [code, setCode] = useState('');
+  const [invalid, setInvalid] = useState(false);
   const codeRef = useRef<InputRef>(null);
 
   const join = useMutation({
     mutationFn: () => api('POST', '/corp/invites/accept', { code: code.trim() }),
     onSuccess: () => qc.invalidateQueries(),
   });
+  const submit = () => {
+    if (join.isPending) return;
+    if (code.trim().length < 6 || code.trim().length > 20) {
+      setInvalid(true);
+      codeRef.current?.focus();
+      return;
+    }
+    join.mutate();
+  };
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.page }}>
@@ -36,7 +46,8 @@ export function OnboardingScreen({ name }: { name: string }) {
               ref={codeRef}
               label="Verification code"
               value={code}
-              onChangeText={(t) => setCode(t.toUpperCase())}
+              onChangeText={(t) => { setCode(t.toUpperCase()); setInvalid(false); join.reset(); }}
+              editable={!join.isPending}
               placeholder="ABCD-2345"
               autoCapitalize="characters"
               autoCorrect={false}
@@ -44,17 +55,16 @@ export function OnboardingScreen({ name }: { name: string }) {
               textContentType="oneTimeCode"
               autoComplete="one-time-code"
               returnKeyType="done"
-              onSubmitEditing={() => {
-                if (!join.isPending && code.trim().length >= 6) join.mutate();
-              }}
+              onSubmitEditing={submit}
             />
+            {invalid && <Notice error="Enter the verification code from your invite email." />}
             <Text className="text-xs text-slate-500">
               Use the 8-character code from the email, and sign in with the same email address the invite was sent to.
             </Text>
             <Btn
               label={join.isPending ? 'Checking…' : 'Join organisation'}
-              onPress={() => join.mutate()}
-              disabled={join.isPending || code.trim().length < 6}
+              onPress={submit}
+              disabled={join.isPending}
             />
           </View>
         </Panel>

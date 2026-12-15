@@ -27,9 +27,14 @@ describe('organisations and roles', () => {
   });
 
   it('login and /me report the organisation and role', async () => {
-    const r = await t.call('GET', '/me', mgr.token);
-    assert.equal(r.body.organization.role, 'MANAGER');
-    assert.equal(r.body.organization.name, 'Acme Pvt Ltd');
+    for (const [user, role] of [[fin, 'FINANCE_ADMIN'], [mgr, 'MANAGER'], [emp, 'EMPLOYEE']] as const) {
+      const login = await t.call('POST', '/auth/login', null, { email: user.email, password: user.password });
+      assert.equal(login.status, 200, JSON.stringify(login.body));
+      const profile = await t.call('GET', '/me', login.body.token);
+      assert.equal(profile.status, 200);
+      assert.equal(profile.body.organization.role, role);
+      assert.equal(profile.body.organization.name, 'Acme Pvt Ltd');
+    }
     assert.equal((await t.call('GET', '/me', outsider.token)).body.organization, null);
   });
 

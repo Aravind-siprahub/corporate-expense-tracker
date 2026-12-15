@@ -9,7 +9,7 @@
 //
 // Extra arguments pass through, e.g. `yarn start --clear`. A NODE_OPTIONS value you set yourself is kept.
 // Tip: use --clear only when something looks stale; it throws away the cache and makes the next bundle much slower.
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 
 const env = { ...process.env };
 if (!/--max-old-space-size/.test(env.NODE_OPTIONS ?? '')) {
@@ -17,11 +17,32 @@ if (!/--max-old-space-size/.test(env.NODE_OPTIONS ?? '')) {
 }
 
 const args = process.argv.slice(2);
+if (args.includes('--android') && args.includes('--localhost')) {
+  const reverse = spawnSync('adb', ['reverse', 'tcp:3001', 'tcp:3001'], { stdio: 'inherit' });
+  if (reverse.error || reverse.status !== 0) {
+    console.warn('Could not forward the API port. Connect one Android device with USB debugging enabled.');
+  } else {
+    env.EXPO_PUBLIC_API_URL ??= 'http://127.0.0.1:3001';
+  }
+}
 if (!args.some((a) => a === '--max-workers' || a.startsWith('--max-workers='))) {
   args.push('--max-workers', '2');
 }
 
-// One command string, because Node warns (DEP0190) when an argument list is combined with shell: true. The shell is
-// needed so that `npx` resolves on Windows.
-const child = spawn(['npx', 'expo', 'start', ...args].join(' '), { stdio: 'inherit', env, shell: true });
-child.on('exit', (code) => process.exit(code ?? 0));
+async function startExpo() {
+  if (args.includes('--android') && args.includes('--localhost') &&
+    env.EXPO_PUBLIC_API_URL === 'http://127.0.0.1:3001') {
+    try {
+      const response = await fetch('http://127.0.0.1:3001/', { signal: AbortSignal.timeout(2000) });
+      const health = response.ok ? await response.json() : null;
+      if (health?.service !== 'corporate-expense-tracker-api') throw new Error('Unexpected API response');
+    } catch {
+      console.warn('The local API is unavailable. In a separate terminal, run: corepack yarn workspace @repo/backend dev');
+    }
+  }
+  // One command string lets npx resolve on Windows without the DEP0190 warning.
+  const child = spawn(['npx', 'expo', 'start', ...args].join(' '), { stdio: 'inherit', env, shell: true });
+  child.on('exit', (code) => process.exit(code ?? 0));
+}
+
+void startExpo();

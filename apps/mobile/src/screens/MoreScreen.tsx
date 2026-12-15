@@ -90,6 +90,14 @@ const items: {
 
 // Developer tool, hidden from normal navigation: shown only when the server has the simulator on AND EXPO_PUBLIC_SHOW_DEV_TOOLS=true.
 const testChatItem: (typeof items)[number] = { route: 'TestChat', label: 'Test chat (simulated WhatsApp)', icon: FlaskConical, tone: 'amber' };
+const adminTasks = new Set(['People', 'Accounts', 'Policies', 'AuditLog', 'Settings']);
+const adminDescriptions: Record<string, string> = {
+  People: 'Invite people and assign roles',
+  Accounts: 'Create and organise expense accounts',
+  Policies: 'Set expense rules and approval limits',
+  AuditLog: 'See who changed what and when',
+  Settings: 'Manage your profile and organisation',
+};
 
 export function MoreScreen() {
   const nav = useNavigation<any>();
@@ -107,6 +115,26 @@ export function MoreScreen() {
   const visibleItems = [...items, ...(sim.data?.enabled === true && process.env.EXPO_PUBLIC_SHOW_DEV_TOOLS === 'true' ? [testChatItem] : [])].filter(
     (item) => !item.roles || (org && item.roles.includes(org.role)),
   );
+  const isAdmin = org?.role === 'FINANCE_ADMIN';
+  const renderItems = (entries: typeof items) => entries.map((item, i) => (
+    <Pressable
+      key={item.route}
+      accessibilityRole="button"
+      accessibilityLabel={`Open ${item.label}`}
+      accessibilityHint={isAdmin ? adminDescriptions[item.route] : undefined}
+      onPress={() => nav.navigate(item.route)}
+      className={`flex-row items-center gap-3 rounded-xl px-3 py-3.5 active:bg-slate-50 ${i > 0 ? 'border-t border-slate-100' : ''}`}
+    >
+      <IconTile icon={item.icon} tone={item.tone} />
+      <View className="min-w-0 flex-1">
+        <Text className="text-sm font-medium text-slate-800">{item.label}</Text>
+        {isAdmin && adminDescriptions[item.route] && (
+          <Text className="mt-0.5 text-xs text-slate-500">{adminDescriptions[item.route]}</Text>
+        )}
+      </View>
+      <ChevronRight color={colors.chevron} size={18} />
+    </Pressable>
+  ));
 
   return (
     <Screen title="More">
@@ -129,30 +157,20 @@ export function MoreScreen() {
         </View>
       </View>
 
+      {isAdmin && (
+        <View className="gap-1.5">
+          <Text accessibilityRole="header" className="px-1 text-sm font-semibold text-slate-700">Administration</Text>
+          <View className="rounded-2xl border border-slate-200/70 bg-white p-2" style={cardShadow}>
+            {renderItems(visibleItems.filter((item) => adminTasks.has(item.route)))}
+          </View>
+          <Text accessibilityRole="header" className="mt-3 px-1 text-sm font-semibold text-slate-700">Expense workflows</Text>
+        </View>
+      )}
       <View
         className="rounded-2xl border border-slate-200/70 bg-white p-2"
         style={cardShadow}
       >
-        {visibleItems.map((item, i) => (
-          <Pressable
-            key={item.route}
-            accessibilityRole="button"
-            accessibilityLabel={`Open ${item.label}`}
-            onPress={() => nav.navigate(item.route)}
-            className={`flex-row items-center gap-3 rounded-xl px-3 py-3.5 active:bg-slate-50 ${
-              i > 0 ? 'border-t border-slate-100' : ''
-            }`}
-          >
-            <IconTile icon={item.icon} tone={item.tone} />
-            <Text
-              numberOfLines={2}
-              className="flex-1 text-sm font-medium text-slate-800"
-            >
-              {item.label}
-            </Text>
-            <ChevronRight color={colors.chevron} size={18} />
-          </Pressable>
-        ))}
+        {renderItems(isAdmin ? visibleItems.filter((item) => !adminTasks.has(item.route)) : visibleItems)}
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Log out"

@@ -1,5 +1,6 @@
 import './global.css';
 import { hideSplash } from './src/lib/splash'; // first: holds the native splash screen until our loading screen is drawn
+import './src/lib/diagnostics';
 
 import { useEffect, useState, type ReactNode } from 'react';
 import { AppState, Platform, type AppStateStatus } from 'react-native';

@@ -30,6 +30,8 @@ enum ExpenseStatus {
   DRAFT
   NEEDS_CONFIRMATION
   PENDING_APPROVAL
+  PENDING_MANAGER_APPROVAL
+  PENDING_FINANCE_APPROVAL
   NEEDS_CLARIFICATION
   APPROVED
   REJECTED
@@ -163,6 +165,7 @@ model Organization {
   receipts        Receipt[]
   reimbursements  Reimbursement[]
   notifications   Notification[]
+  departments     Department[]
   channelIdentities ChannelIdentity[]
 }
 
@@ -174,6 +177,7 @@ model OrgMember {
   userId         String
   role           OrgRole      @default(EMPLOYEE)
   managerId      String?
+  departmentId   String?
   employeeCode   String?
   active         Boolean      @default(true)
   joinedAt       DateTime     @default(now())
@@ -186,11 +190,26 @@ model OrgMember {
   uploadedReceipts Receipt[]  @relation("ReceiptUploader")
   recordedReimbursements Reimbursement[] @relation("ReimbursementRecorder")
   notifications Notification[]
+  department Department? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  waivedViolations PolicyViolation[] @relation("ViolationWaiver")
   channelIdentities ChannelIdentity[]
 
   @@unique([organizationId, userId])
   @@index([organizationId, managerId])
+  @@index([departmentId])
   @@index([userId])
+}
+
+model Department {
+  id             String       @id @default(cuid())
+  organizationId String
+  name           String
+  costCentre     String?
+  createdAt      DateTime     @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  members        OrgMember[]
+
+  @@unique([organizationId, name])
 }
 
 model Notification {
@@ -367,10 +386,14 @@ model PolicyViolation {
   code           String
   message        String
   severity       PolicySeverity
+  waivedById     String?
+  waiverReason   String?
+  waivedAt       DateTime?
   createdAt      DateTime       @default(now())
   organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   expense        Expense        @relation(fields: [expenseId], references: [id], onDelete: Cascade)
   policy         Policy         @relation(fields: [policyId], references: [id], onDelete: NoAction)
+  waivedBy       OrgMember?     @relation("ViolationWaiver", fields: [waivedById], references: [id], onDelete: SetNull)
 
   @@index([organizationId, expenseId])
   @@index([policyId])

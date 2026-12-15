@@ -79,6 +79,9 @@ const DAY = 24 * 60 * 60;
 export const requireAuth = wrap(async (req, res, next) => {
   const header = req.headers.authorization ?? '';
   const token = header.startsWith('Bearer ') ? header.slice(7) : '';
+  if (!token) {
+    throw new HttpError(401, 'Please log in again', undefined, 'SESSION_EXPIRED');
+  }
   try {
     const payload = jwt.verify(token, JWT_SECRET);
     const userId = typeof payload === 'object' ? payload.sub : undefined;
@@ -90,7 +93,7 @@ export const requireAuth = wrap(async (req, res, next) => {
     if (iat && Date.now() / 1000 - iat > DAY) res.setHeader('x-refresh-token', signToken(userId));
   } catch (e) {
     const expired = e instanceof jwt.TokenExpiredError;
-    console.warn(`[auth] 401 ${req.method} ${req.path}: ${expired ? 'token expired' : 'token missing or invalid'}`);
+    console.warn(`[auth] 401 ${req.method} ${req.path}: ${expired ? 'token expired' : 'token invalid'}`);
     throw new HttpError(
       401,
       expired ? 'Your session expired. Please log in again.' : 'Please log in again',

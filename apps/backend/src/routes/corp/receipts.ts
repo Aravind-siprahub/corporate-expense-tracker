@@ -71,7 +71,11 @@ export async function loadVisibleReceipt(req: Request, id: string) {
     const canSeeExpense =
       r.expense != null && (ids.includes(r.expense.submitterId) || r.expense.approverId === req.ctx.memberId);
     if (!canSeeUploader && !canSeeExpense) {
-      throw new HttpError(404, 'Receipt not found');
+      const reviewed = req.ctx.role === 'MANAGER' && r.expense && await prisma.approval.findFirst({
+        where: { expenseId: r.expense.id, organizationId: orgId, approverId: req.ctx.memberId, tier: 'MANAGER' },
+        select: { id: true },
+      });
+      if (!reviewed) throw new HttpError(404, 'Receipt not found');
     }
   }
   return r;

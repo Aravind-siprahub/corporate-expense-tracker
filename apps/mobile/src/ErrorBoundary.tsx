@@ -1,6 +1,7 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { TriangleAlert } from 'lucide-react-native';
+import { reportRenderError } from './lib/diagnostics';
 
 interface State {
   failed: boolean;
@@ -20,6 +21,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, State> {
 
   componentDidCatch(error: Error, info: ErrorInfo) {
     if (__DEV__) console.error('[ErrorBoundary]', error, info.componentStack);
+    else reportRenderError(error);
   }
 
   render() {

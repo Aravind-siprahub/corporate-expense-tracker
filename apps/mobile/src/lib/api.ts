@@ -67,6 +67,21 @@ export class ApiError extends Error {
   }
 }
 
+function connectionError(error: unknown, timeoutMessage = 'The request took longer than expected. Try again in a moment.') {
+  if (error instanceof TimeoutError) return new ApiError(0, timeoutMessage);
+  if (__DEV__ && API_URL.startsWith('http://127.0.0.1:3001')) {
+    return new ApiError(0, 'The local API is unavailable. Make sure it is running and your phone is connected by USB, then try again.');
+  }
+  return new ApiError(0, 'Connection interrupted. Try again in a moment.');
+}
+
+function responseMessage(status: number, data: ApiErrorData | null, fallback: string): string {
+  if (status >= 500) return 'The server could not complete this request. Please try again in a moment.';
+  if (status === 429) return 'Too many requests. Wait a moment and try again.';
+  if (data?.code === 'SESSION_EXPIRED') return 'Your session expired. Please log in again.';
+  return typeof data?.message === 'string' && data.message.trim() ? data.message : fallback;
+}
+
 export async function api<T = unknown>(
   method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE',
   path: string,
@@ -100,8 +115,7 @@ export async function api<T = unknown>(
       },
     );
   } catch (e) {
-    if (e instanceof TimeoutError) throw new ApiError(0, 'The server is taking too long to answer. Please try again in a moment.');
-    throw new ApiError(0, 'Cannot reach the server. Check your internet connection and try again.');
+    throw connectionError(e);
   }
   // The server hands active users a fresh token about once a day (sliding session).
   const refreshed = res.headers.get('x-refresh-token');
@@ -110,7 +124,7 @@ export async function api<T = unknown>(
   const data = (await res.json().catch(() => null)) as ApiErrorData | null;
   // Only our own API's "session expired" answer logs the user out.
   if (res.status === 401 && sentToken && sentToken === token && data?.code === 'SESSION_EXPIRED') onUnauthorized?.();
-  if (!res.ok) throw new ApiError(res.status, data?.message ?? 'Request failed', data);
+  if (!res.ok) throw new ApiError(res.status, responseMessage(res.status, data, 'Could not complete this request. Please try again.'), data);
   return data as T;
 }
 
@@ -141,15 +155,14 @@ export async function apiUpload<T = unknown>(path: string, formData: FormData): 
       },
     );
   } catch (e) {
-    if (e instanceof TimeoutError) throw new ApiError(0, 'Uploading took too long. Please try again.');
     if (__DEV__) console.warn('[upload] failed:', API_URL + path, String(e));
-    throw new ApiError(0, 'Cannot reach the server. Check your internet connection and try again.');
+    throw connectionError(e, 'The upload took longer than expected. Check the receipt before trying again.');
   }
   const refreshed = res.headers.get('x-refresh-token');
   if (refreshed) await saveToken(refreshed);
   const data = (await res.json().catch(() => null)) as ApiErrorData | null;
   if (res.status === 401 && sentToken && sentToken === token && data?.code === 'SESSION_EXPIRED') onUnauthorized?.();
-  if (!res.ok) throw new ApiError(res.status, data?.message ?? 'Upload failed', data);
+  if (!res.ok) throw new ApiError(res.status, responseMessage(res.status, data, 'Could not upload the file. Please try again.'), data);
   return data as T;
 }
 
@@ -179,15 +192,14 @@ export async function apiText(path: string): Promise<string> {
       },
     );
   } catch (e) {
-    if (e instanceof TimeoutError) throw new ApiError(0, 'The server is taking too long to answer. Please try again in a moment.');
-    throw new ApiError(0, 'Cannot reach the server. Check your internet connection and try again.');
+    throw connectionError(e);
   }
   const refreshed = res.headers.get('x-refresh-token');
   if (refreshed) await saveToken(refreshed);
   if (!res.ok) {
     const data = (await res.json().catch(() => null)) as ApiErrorData | null;
     if (res.status === 401 && sentToken && sentToken === token && data?.code === 'SESSION_EXPIRED') onUnauthorized?.();
-    throw new ApiError(res.status, data?.message ?? 'Export failed', data);
+    throw new ApiError(res.status, responseMessage(res.status, data, 'Could not export the data. Please try again.'), data);
   }
   return res.text();
 }

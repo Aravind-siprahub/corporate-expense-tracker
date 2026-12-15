@@ -236,7 +236,7 @@ function Policies({ canEdit }: { canEdit: boolean }) {
           <div className="space-y-5 lg:col-span-2">
             <Panel title="Automatic approval" icon={Zap} tone="amber">
               <p className="mb-3 text-xs text-slate-500">
-                Off: every submitted expense waits for a manager or finance. On: an expense is approved automatically only when no rule asks for a review and it is not above any approval threshold. Needs at least one approval threshold rule.
+                Employee receipts require manager approval. Manager receipts are approved automatically after submission checks. Automatic approval can apply to a finance admin?s own expenses within the configured thresholds when no policy requires review. The system can also approve a clean expense from the only active finance admin.
               </p>
               <Notice error={setAuto.error} />
               <label className="flex items-center gap-3 text-sm font-medium text-slate-800">

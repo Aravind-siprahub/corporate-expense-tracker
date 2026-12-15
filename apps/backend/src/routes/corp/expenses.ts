@@ -7,7 +7,7 @@ import {
   ExpenseListQuerySchema,
   UpdateExpenseInputSchema,
 } from '@repo/validators';
-import { HttpError, parse, requireOrg, wrap } from '../../lib';
+import { HttpError, parse, requireOrg, requireRole, wrap } from '../../lib';
 import { audit, clientIp } from '../../audit';
 import { visibleMemberIds } from '../../rbac';
 import { findDuplicates, shapeForViewer } from '../../duplicates';
@@ -15,11 +15,12 @@ import { expenseRef } from '../../pipeline/interactive';
 import { assertNotBlocked, checkExpense, publicViolation, replaceViolations } from '../../policyService';
 import type { Evaluation } from '../../policyEngine';
 import { applyRouting, notifyRouted } from '../../approvalService';
-import { canDecide, type Route } from '../../approvalRouting';
-import { canTransition, type ExpenseStatus } from '../../expenseState';
+import { approvalStage, canDecide, type Route } from '../../approvalRouting';
+import { canTransition, PENDING_STATUSES, type ExpenseStatus } from '../../expenseState';
 import {
   assertAccountUsable,
   assertNotFuture,
+  canRetryManagerReceipt,
   createFromReceipt,
   discardExpense,
   editExpense,
@@ -66,6 +67,16 @@ async function loadVisible(req: Request, id: string): Promise<Row> {
     where: { id, organizationId: req.ctx.orgId, AND: [vis] },
     include,
   });
+  if (!e && req.ctx.role === 'MANAGER') {
+    const reviewed = await prisma.approval.findFirst({
+      where: { expenseId: id, organizationId: req.ctx.orgId, approverId: req.ctx.memberId, tier: 'MANAGER' },
+      select: { id: true },
+    });
+    if (reviewed) {
+      const expense = await prisma.expense.findFirst({ where: { id, organizationId: req.ctx.orgId }, include });
+      if (expense) return expense;
+    }
+  }
   if (!e) throw new HttpError(404, 'Expense not found');
   return e;
 }
@@ -96,7 +107,7 @@ expenses.get(
     const where: Prisma.ExpenseWhereInput = {
       organizationId: req.ctx.orgId,
       ...(q.scope === 'mine' ? { submitterId: req.ctx.memberId } : { AND: [vis] }),
-      ...(q.status ? { status: q.status } : {}),
+      ...(q.status ? { status: q.status === 'PENDING_APPROVAL' ? { in: [...PENDING_STATUSES] } : q.status } : {}),
       ...(q.from || q.to
         ? { expenseDate: { ...(q.from ? { gte: toDate(q.from) } : {}), ...(q.to ? { lte: toDate(q.to) } : {}) } }
         : {}),
@@ -129,10 +140,23 @@ expenses.post(
   '/corp/expenses',
   requireOrg,
   wrap(async (req, res) => {
-    const { submit, ...body } = parse<
+    const { submit, requestId, ...body } = parse<
       ReturnType<typeof CreateExpenseInputSchema.parse> & { submit?: boolean }
     >(CreateExpenseInputSchema, req.body);
     const orgId = req.ctx.orgId!;
+    const memberId = req.ctx.memberId!;
+    const sourceMessageId = requestId ? `manual:${memberId}:${requestId}` : null;
+    const findReplay = () => sourceMessageId
+      ? prisma.expense.findFirst({
+          where: { organizationId: orgId, submitterId: memberId, sourceChannel: 'APP', sourceMessageId },
+          include,
+        })
+      : null;
+    const previous = await findReplay();
+    if (previous) {
+      res.status(200).json(view(previous));
+      return;
+    }
     await assertNotFuture(orgId, body.expenseDate);
     if (body.glAccountId) await assertAccountUsable(orgId, body.glAccountId);
     const status: ExpenseStatus = submit ? 'PENDING_APPROVAL' : 'DRAFT';
@@ -156,8 +180,9 @@ expenses.post(
           ...body,
           expenseDate: toDate(body.expenseDate),
           organizationId: orgId,
-          submitterId: req.ctx.memberId!,
+          submitterId: memberId,
           sourceChannel: 'APP',
+          sourceMessageId,
           status,
           submittedAt: submit ? new Date() : null,
         },
@@ -188,7 +213,17 @@ expenses.post(
         return tx.expense.findUniqueOrThrow({ where: { id: e.id }, include });
       }
       return e;
+    }).catch(async (error: unknown) => {
+      if (sourceMessageId && typeof error === 'object' && error && 'code' in error && error.code === 'P2002') {
+        const replay = await findReplay();
+        if (replay) return { replay };
+      }
+      throw error;
     });
+    if ('replay' in created) {
+      res.status(200).json(view(created.replay));
+      return;
+    }
     if (plan) void notifyRouted(orgId, created.id, plan, evaluation!.needsReview);
     res.status(201).json(view(created));
   }),
@@ -196,7 +231,7 @@ expenses.post(
 
 // ── Create NEEDS_CONFIRMATION expense from a receipt extraction ─────────────
 // Stores the AI-extracted values separately from what the employee enters or later corrects (for accuracy measurement).
-// Never submits and never triggers policy/approval routing — the employee confirms first.
+// Manager receipts automatically submit when all submission checks pass.
 expenses.post(
   '/corp/expenses/from-receipt',
   requireOrg,
@@ -224,7 +259,15 @@ expenses.get(
     const nameOf = new Map(actors.map((a) => [a.id, a.user.name]));
 
     // Submitted expenses show the check as it was made then (with the rule versions). Drafts show a live preview.
-    let policyCheck: { preview: boolean; blocked: boolean; violations: ReturnType<typeof publicViolation>[] };
+    let policyCheck: {
+      preview: boolean;
+      blocked: boolean;
+      violations: (ReturnType<typeof publicViolation> & {
+        id?: string;
+        waivedAt?: Date | null;
+        waiverReason?: string | null;
+      })[];
+    };
     if (e.status === 'DRAFT' || e.status === 'NEEDS_CONFIRMATION') {
       const ev = await checkExpense(
         prisma,
@@ -238,7 +281,13 @@ expenses.get(
         where: { organizationId: req.ctx.orgId, expenseId: e.id },
         orderBy: { createdAt: 'asc' },
       });
-      policyCheck = { preview: false, blocked: false, violations: rows.map(publicViolation) };
+      policyCheck = {
+        preview: false,
+        blocked: false,
+        violations: rows.map((row) => ({
+          ...publicViolation(row), id: row.id, waivedAt: row.waivedAt, waiverReason: row.waiverReason,
+        })),
+      };
     }
     // Approval state: the decisions made, who it is waiting for, and whether the viewer may decide it.
     const decisions = await prisma.approval.findMany({
@@ -251,19 +300,23 @@ expenses.get(
       include: { user: { select: { name: true } } },
     });
     const approverName = new Map(approvers.map((a) => [a.id, a.user.name]));
+    const stage = approvalStage(e.status, e.submitter.role);
     const decide = canDecide({
       actor: { id: req.ctx.memberId!, role: req.ctx.role! },
       submitterId: e.submitterId,
-      submitterManagerId: e.submitter.managerId,
+      stage,
       approverId: e.approverId,
     });
-    const waiting = e.status === 'PENDING_APPROVAL';
+    const waiting = stage !== null;
     let noEligibleApprover = false;
-    if (waiting && !e.approverId) {
+    const assigned = approvers.find((member) => member.id === e.approverId);
+    const validAssignment = assigned?.active && assigned.role === (stage === 'PENDING_MANAGER_APPROVAL' ? 'MANAGER' : 'FINANCE_ADMIN');
+    if (stage === 'PENDING_MANAGER_APPROVAL') noEligibleApprover = !validAssignment;
+    if (stage === 'PENDING_FINANCE_APPROVAL' && !validAssignment) {
       const others = await prisma.orgMember.count({
         where: { organizationId: req.ctx.orgId, role: 'FINANCE_ADMIN', active: true, id: { not: e.submitterId } },
       });
-      noEligibleApprover = others === 0;
+      noEligibleApprover = !!e.approverId || others === 0;
     }
     // Possible double claims: shown to the employee, the approver and finance. Colleagues' claims are only counted.
     const linkedReceipt = await prisma.receipt.findFirst({ where: { organizationId: req.ctx.orgId, expenseId: e.id }, select: { sha256: true } });
@@ -287,8 +340,11 @@ expenses.get(
         items: dups.items.map(({ reason, expenseId, merchant, amountMinor, expenseDate, status, sameSubmitter }) => ({ reason, expenseId, merchant, amountMinor, expenseDate, status, sameSubmitter })),
       },
       canDecide: waiting && decide.ok,
-      waitingFor: waiting ? (e.approverId ? (approverName.get(e.approverId) ?? 'An approver') : 'The finance team') : null,
+      approvalStage: stage,
+      canWaiveViolations: waiting && !policyCheck.preview && decide.ok,
+      waitingFor: waiting ? (validAssignment ? assigned?.user.name : stage === 'PENDING_MANAGER_APPROVAL' ? 'A manager assignment' : 'The finance team') : null,
       noEligibleApprover,
+      canRetryManagerReceipt: canRetryManagerReceipt(actorOf(req), e),
       approvals: decisions.map((d) => ({
         decision: d.decision,
         tier: d.tier,
@@ -348,8 +404,7 @@ async function withdraw(req: Request, id: string) {
   });
 }
 
-// Submitting always means "waiting for approval" for now: approval rules and thresholds come in later phases,
-// and nothing is auto-approved.
+// Submission evaluates policies and applies approval routing.
 expenses.post(
   '/corp/expenses/:id/submit',
   requireOrg,
@@ -357,6 +412,49 @@ expenses.post(
     const current = await loadVisible(req, req.params.id);
     assertOwner(req, current);
     res.json(view(await submitExpense(actorOf(req), current)));
+  }),
+);
+
+expenses.post(
+  '/corp/expenses/:id/recheck-approval',
+  requireOrg,
+  requireRole('FINANCE_ADMIN'),
+  wrap(async (req, res) => {
+    const actor = actorOf(req);
+    const result = await prisma.$transaction(async (tx) => {
+      const current = await tx.expense.findFirst({
+        where: { id: req.params.id, organizationId: actor.orgId, submitterId: actor.memberId },
+        include,
+      });
+      if (!current) throw new HttpError(404, 'Expense not found');
+      if (approvalStage(current.status, current.submitter.role) !== 'PENDING_FINANCE_APPROVAL' || current.approverId) {
+        throw new HttpError(409, 'Only pending expenses without an assigned reviewer can be rechecked.');
+      }
+      const recordedReview = await tx.policyViolation.findFirst({
+        where: {
+          organizationId: actor.orgId, expenseId: current.id, waivedAt: null,
+          severity: { in: ['REQUIRE_REVIEW', 'BLOCK'] },
+        },
+        select: { id: true },
+      });
+      if (recordedReview) throw new HttpError(409, 'A recorded policy violation requires an eligible reviewer.');
+      const evaluation = await checkExpense(tx, actor.orgId, {
+        amountMinor: current.amountMinor,
+        expenseDate: dayString(current.expenseDate),
+        merchant: current.merchant,
+        supplierGstin: current.supplierGstin,
+        glAccountId: current.glAccountId,
+      }, { submitterId: actor.memberId, excludeExpenseId: current.id });
+      assertNotBlocked(evaluation);
+      const plan = await applyRouting(tx, {
+        orgId: actor.orgId, expenseId: current.id, submitterId: actor.memberId,
+        evaluation, actorId: actor.memberId, ip: actor.ip, recheckUnassigned: true,
+      });
+      const expense = await tx.expense.findUniqueOrThrow({ where: { id: current.id }, include });
+      return { expense, plan };
+    }, { isolationLevel: 'Serializable' });
+    void notifyRouted(actor.orgId, result.expense.id, result.plan, false);
+    res.json(view(result.expense));
   }),
 );
 

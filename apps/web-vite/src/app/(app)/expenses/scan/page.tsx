@@ -2,11 +2,11 @@ import { useState, type ChangeEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Camera, FileUp, Loader2, RefreshCw, ShieldAlert, Sparkles } from 'lucide-react';
-import { api, apiUpload } from '../../../_lib/api';
+import { api, apiUpload, ApiError } from '../../../_lib/api';
 import { describeFlag, isHiddenFlag, type ExpenseRow } from '../../../_lib/expense';
 import { ExpenseForm, LOW_CONFIDENCE_THRESHOLD, type ExpenseValues } from '../../../_components/ExpenseForm';
 import { ReceiptPreview } from '../../../_components/ReceiptPreview';
-import { Notice, PageHeader, Panel, btn, btnGhost } from '../../../_components/Shell';
+import { Notice, PageHeader, Panel, btn, btnGhost, useMe } from '../../../_components/Shell';
 
 interface UploadReceiptResponse {
   id: string;
@@ -65,9 +65,18 @@ const FLAG_MESSAGES: Record<string, string> = {
 export default function ScanReceiptPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
+  const isManager = useMe().data?.organization?.role === 'MANAGER';
   const [extraction, setExtraction] = useState<ExtractionResponse | null>(null);
   const [uploadError, setUploadError] = useState<unknown>(null);
   const [busyStage, setBusyStage] = useState<'idle' | 'uploading' | 'extracting'>('idle');
+  const openExpense = (expense: ExpenseRow) => {
+    void qc.invalidateQueries({ queryKey: ['expenses'] });
+    if (expense.status === 'APPROVED') {
+      void qc.invalidateQueries({ queryKey: ['reimbursements'] });
+      void qc.invalidateQueries({ queryKey: ['reports'] });
+    }
+    navigate(`/expenses/${expense.id}${expense.status === 'NEEDS_CONFIRMATION' ? '/confirm' : ''}`, { replace: true });
+  };
 
   const handleFile = async (file: File) => {
     setUploadError(null);
@@ -78,16 +87,15 @@ export default function ScanReceiptPage() {
       const uploaded = await apiUpload<UploadReceiptResponse>('/corp/receipts', fd);
       setBusyStage('extracting');
       const ext = await api<ExtractionResponse>('GET', `/corp/receipts/${uploaded.id}/extraction`);
-      // A readable receipt goes straight to the confirmation screen. An unreadable one stays here for manual entry.
+      // A readable receipt can be saved immediately. Missing details can be entered below.
       const f = ext.fields;
-      if (ext.status === 'DONE' && f?.amountMinor && f.merchant && f.expenseDate && f.paymentMethod) {
+      if (ext.status === 'DONE' && f?.amountMinor && f.merchant && f.expenseDate && (f.paymentMethod || isManager)) {
         try {
           const created = await api<ExpenseRow>('POST', '/corp/expenses/from-receipt', { receiptId: ext.id });
-          qc.invalidateQueries({ queryKey: ['expenses'] });
-          navigate(`/expenses/${created.id}/confirm`, { replace: true });
+          openExpense(created);
           return;
-        } catch {
-          /* fall through: show the form so the employee can fix what stopped it */
+        } catch (error) {
+          if (!(error instanceof ApiError) || error.status !== 400) throw error;
         }
       }
       setExtraction(ext);
@@ -117,10 +125,7 @@ export default function ScanReceiptPage() {
         receiptId: extraction!.id,
         ...v,
       }),
-    onSuccess: (created) => {
-      qc.invalidateQueries({ queryKey: ['expenses'] });
-      navigate(`/expenses/${created.id}/confirm`, { replace: true });
-    },
+    onSuccess: openExpense,
   });
 
   const initialExpense: Partial<ExpenseRow> | undefined = extraction
@@ -303,7 +308,7 @@ export default function ScanReceiptPage() {
                     : null
                 }
                 allowDraft={false}
-                submitLabel="Save for confirmation"
+                submitLabel={isManager ? 'Save receipt' : 'Save for confirmation'}
                 busy={saveFromReceipt.isPending}
                 error={saveFromReceipt.error ?? rerun.error}
                 onSave={(values) => saveFromReceipt.mutate(values)}

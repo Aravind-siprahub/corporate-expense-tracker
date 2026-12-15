@@ -105,7 +105,7 @@ describe('the in-app test chat (simulated; same pipeline as WhatsApp)', () => {
     const out = await tap(emp, `cf:${e.id}`, 'Confirm expense');
     assert.match(out[0].text!, /Expense submitted successfully/);
     const row = await t.prisma.expense.findUnique({ where: { id: e.id } });
-    assert.equal(row.status, 'PENDING_APPROVAL');
+    assert.equal(row.status, 'PENDING_MANAGER_APPROVAL');
     assert.equal(row.approverId, mgr.memberId);
     const queue = (await t.call('GET', '/corp/approvals', mgr.token)).body;
     assert.ok(JSON.stringify(queue).includes(e.id), 'the approver queue shows it');
@@ -153,7 +153,7 @@ describe('the in-app test chat (simulated; same pipeline as WhatsApp)', () => {
     await tap(emp, `ef:purpose:${c.id}`);
     const done = await say(emp, { text: 'Client visit in Chennai' });
     assert.match(done[0].text!, /sent back to the approver/);
-    assert.equal((await t.prisma.expense.findUnique({ where: { id: c.id } })).status, 'PENDING_APPROVAL');
+    assert.equal((await t.prisma.expense.findUnique({ where: { id: c.id } })).status, 'PENDING_MANAGER_APPROVAL');
   });
 
   it('Cancel asks first, and only the confirmed cancel discards the draft', async () => {

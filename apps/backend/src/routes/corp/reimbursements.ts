@@ -80,6 +80,21 @@ function statusFilter(status: 'pending' | 'reimbursed' | 'all'): Prisma.ExpenseW
   return {};
 }
 
+function reimbursementFilters(status: 'pending' | 'reimbursed' | 'all', search?: string): Prisma.ExpenseWhereInput[] {
+  const filters = [statusFilter(status)];
+  if (search) {
+    filters.push({
+      OR: [
+        { merchant: { contains: search, mode: 'insensitive' } },
+        { businessPurpose: { contains: search, mode: 'insensitive' } },
+        { invoiceNumber: { contains: search, mode: 'insensitive' } },
+        { reimbursement: { is: { reference: { contains: search, mode: 'insensitive' } } } },
+      ],
+    });
+  }
+  return filters;
+}
+
 /** Escape a CSV cell and neutralise spreadsheet formula injection (=, +, -, @, tab, CR). */
 function csvCell(val: string | number | null | undefined): string {
   if (val === null || val === undefined) return '';
@@ -141,17 +156,6 @@ reimbursements.get(
     }>(ReimbursementListQuerySchema, req.query);
 
     const ids = await visibleMemberIds(req.ctx);
-    const andClauses: Prisma.ExpenseWhereInput[] = [statusFilter(q.status)];
-    if (q.q) {
-      andClauses.push({
-        OR: [
-          { merchant: { contains: q.q, mode: 'insensitive' } },
-          { businessPurpose: { contains: q.q, mode: 'insensitive' } },
-          { invoiceNumber: { contains: q.q, mode: 'insensitive' } },
-          { reimbursement: { is: { reference: { contains: q.q, mode: 'insensitive' } } } },
-        ],
-      });
-    }
 
     const where: Prisma.ExpenseWhereInput = {
       organizationId: req.ctx.orgId,
@@ -160,7 +164,7 @@ reimbursements.get(
       ...(q.from || q.to
         ? { expenseDate: { ...(q.from ? { gte: toDate(q.from) } : {}), ...(q.to ? { lte: toDate(q.to) } : {}) } }
         : {}),
-      AND: andClauses,
+      AND: reimbursementFilters(q.status, q.q),
     };
 
     const [total, agg, rows] = await Promise.all([
@@ -192,11 +196,7 @@ reimbursements.get(
   requireRole('FINANCE_ADMIN'),
   wrap(async (req, res) => {
     const orgId = req.ctx.orgId!;
-    const q = parse<{
-      status: 'pending' | 'reimbursed' | 'all';
-      from?: string;
-      to?: string;
-    }>(ReimbursementExportQuerySchema, req.query);
+    const q = parse<ReturnType<typeof ReimbursementExportQuerySchema.parse>>(ReimbursementExportQuerySchema, req.query);
 
     const [org, rows] = await Promise.all([
       prisma.organization.findUniqueOrThrow({ where: { id: orgId }, select: { timezone: true } }),
@@ -207,9 +207,17 @@ reimbursements.get(
           ...(q.from || q.to
             ? { expenseDate: { ...(q.from ? { gte: toDate(q.from) } : {}), ...(q.to ? { lte: toDate(q.to) } : {}) } }
             : {}),
-          AND: [statusFilter(q.status)],
+          AND: reimbursementFilters(q.status, q.q),
         },
-        include: rowInclude,
+        include: {
+          ...rowInclude,
+          submitter: {
+            select: {
+              ...rowInclude.submitter.select,
+              department: { select: { name: true, costCentre: true } },
+            },
+          },
+        },
         orderBy: [{ expenseDate: 'asc' }, { createdAt: 'asc' }],
       }),
     ]);
@@ -224,6 +232,8 @@ reimbursements.get(
         status: q.status,
         from: q.from ?? null,
         to: q.to ?? null,
+        format: q.format,
+        filtered: Boolean(q.q),
         count: rows.length,
       },
       ip: clientIp(req),
@@ -247,8 +257,13 @@ reimbursements.get(
       'Payment Reference',
       'Recorded By',
     ];
+    if (q.format === 'accounting') {
+      headers.push('Expense ID', 'Current Department', 'Current Cost Centre', 'Project Reference',
+        'Invoice Number', 'Supplier GSTIN', 'CGST (INR)', 'SGST (INR)', 'IGST (INR)', 'Total GST (INR)');
+    }
 
     const lines = [headers.map(csvCell).join(',')];
+    const taxAmount = (minor: number | null) => minor == null ? '' : (minor / 100).toFixed(2);
     for (const e of rows) {
       const item = shapeRow(e);
       lines.push(
@@ -269,6 +284,13 @@ reimbursements.get(
           item.reimbursedAt ?? '',
           item.reference ?? '',
           item.recordedBy ?? '',
+          ...(q.format === 'accounting' ? [
+            e.id,
+            e.submitter.department?.name,
+            e.submitter.department?.costCentre,
+            e.projectRef, e.invoiceNumber, e.supplierGstin,
+            taxAmount(e.taxCgstMinor), taxAmount(e.taxSgstMinor), taxAmount(e.taxIgstMinor), taxAmount(e.taxTotalMinor),
+          ] : []),
         ]
           .map(csvCell)
           .join(','),
@@ -319,6 +341,9 @@ reimbursements.post(
     }
 
     const updated = await prisma.$transaction(async (tx) => {
+      // Serialize payout recording per expense so a second request cannot overwrite the first reference.
+      await tx.$queryRaw`SELECT "id" FROM "Expense"
+        WHERE "id" = ${current.id} AND "organizationId" = ${orgId} FOR UPDATE`;
       const fresh = await tx.expense.findFirst({
         where: { id: current.id, organizationId: orgId },
         include: { reimbursement: true },

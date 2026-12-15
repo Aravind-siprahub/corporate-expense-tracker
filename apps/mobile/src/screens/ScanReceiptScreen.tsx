@@ -59,9 +59,20 @@ const FLAG_TEXT: Record<string, string> = {
 export function ScanReceiptScreen() {
   const nav = useNavigation<any>();
   const qc = useQueryClient();
+  const isManager = useMe().data?.organization?.role === 'MANAGER';
   const [extraction, setExtraction] = useState<ExtractionResponse | null>(null);
   const [uploadError, setUploadError] = useState<unknown>(null);
+  const [cameraBlocked, setCameraBlocked] = useState(false);
   const [busyStage, setBusyStage] = useState<'idle' | 'uploading' | 'extracting'>('idle');
+  const openExpense = (expense: ExpenseRow) => {
+    void qc.invalidateQueries({ queryKey: ['expenses'] });
+    if (expense.status === 'APPROVED') {
+      void qc.invalidateQueries({ queryKey: ['reimbursements'] });
+      void qc.invalidateQueries({ queryKey: ['reports'] });
+      void qc.invalidateQueries({ queryKey: ['notifications'] });
+    }
+    nav.replace(expense.status === 'NEEDS_CONFIRMATION' ? 'ConfirmExpense' : 'ExpenseDetail', { id: expense.id });
+  };
 
   const uploadFormData = async (fd: FormData) => {
     setUploadError(null);
@@ -73,21 +84,19 @@ export function ScanReceiptScreen() {
         'GET',
         `/corp/receipts/${uploaded.id}/extraction`,
       );
-      // Go straight to the confirm screen only when everything needed was actually read from the receipt.
-      // Otherwise stay here so the employee can fill in what is missing (nothing is guessed).
+      // A readable receipt can be saved immediately. Missing details can be entered below.
       const f = ext.fields;
-      if (ext.status === 'DONE' && f?.amountMinor && f.merchant && f.expenseDate && f.paymentMethod) {
+      if (ext.status === 'DONE' && f?.amountMinor && f.merchant && f.expenseDate && (f.paymentMethod || isManager)) {
         try {
           const created = await api<ExpenseRow>(
             'POST',
             '/corp/expenses/from-receipt',
             { receiptId: ext.id },
           );
-          qc.invalidateQueries({ queryKey: ['expenses'] });
-          nav.replace('ConfirmExpense', { id: created.id });
+          openExpense(created);
           return;
-        } catch {
-          /* fall through to manual review on this screen */
+        } catch (error) {
+          if (!(error instanceof ApiError) || error.status !== 400) throw error;
         }
       }
       setExtraction(ext);
@@ -146,6 +155,7 @@ export function ScanReceiptScreen() {
 
   const takePhoto = async () => {
     setUploadError(null);
+    setCameraBlocked(false);
     try {
       const perm = await ImagePicker.requestCameraPermissionsAsync();
       if (!perm.granted) {
@@ -156,7 +166,7 @@ export function ScanReceiptScreen() {
               : 'Camera access is switched off for this app. Turn it on in your phone settings, then try again.',
           ),
         );
-        if (!perm.canAskAgain) void Linking.openSettings();
+        setCameraBlocked(!perm.canAskAgain);
         return;
       }
       const result = await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.85 });
@@ -169,6 +179,7 @@ export function ScanReceiptScreen() {
 
   const chooseFromGallery = async () => {
     setUploadError(null);
+    setCameraBlocked(false);
     try {
       const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.85 });
       if (result.canceled || !result.assets?.[0]) return;
@@ -180,6 +191,7 @@ export function ScanReceiptScreen() {
 
   const chooseFile = async () => {
     setUploadError(null);
+    setCameraBlocked(false);
     try {
       const result = await DocumentPicker.getDocumentAsync({
         type: ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'],
@@ -202,15 +214,19 @@ export function ScanReceiptScreen() {
   });
 
   const saveFromReceipt = useMutation({
-    mutationFn: (v: ExpenseValues) =>
-      api<ExpenseRow>('POST', '/corp/expenses/from-receipt', {
-        receiptId: extraction!.id,
-        ...v,
-      }),
-    onSuccess: (created) => {
-      qc.invalidateQueries({ queryKey: ['expenses'] });
-      nav.replace('ConfirmExpense', { id: created.id });
+    mutationFn: async (v: ExpenseValues) => {
+      const receiptId = extraction!.id;
+      try {
+        return await api<ExpenseRow>('POST', '/corp/expenses/from-receipt', { receiptId, ...v });
+      } catch (error) {
+        // The first save may have committed before the phone received the response.
+        if (isManager || !(error instanceof ApiError) || error.status !== 409) throw error;
+        const receipt = await api<ExtractionResponse>('GET', `/corp/receipts/${receiptId}/extraction`);
+        if (!receipt.expenseId) throw error;
+        return api<ExpenseDetail>('GET', `/corp/expenses/${receipt.expenseId}`);
+      }
     },
+    onSuccess: openExpense,
   });
 
   const initialExpense: Partial<ExpenseRow> | undefined = extraction
@@ -246,6 +262,9 @@ export function ScanReceiptScreen() {
         <Panel title="Upload receipt" icon={Camera} tone="purple">
           <View className="gap-4">
             <Notice error={uploadError} />
+            {cameraBlocked && <Btn label="Open Settings" variant="ghost" onPress={() => {
+              void Linking.openSettings().catch(() => setUploadError(new Error('Open your phone settings and allow camera access for Expense Tracker.')));
+            }} />}
             {busyStage !== 'idle' ? (
               <View className="items-center py-10">
                 <ActivityIndicator size="large" color={colors.primary} />
@@ -363,7 +382,7 @@ export function ScanReceiptScreen() {
                   : null
               }
               allowDraft={false}
-              submitLabel="Save for confirmation"
+              submitLabel={isManager ? 'Save receipt' : 'Save for confirmation'}
               busy={saveFromReceipt.isPending}
               error={saveFromReceipt.error ?? rerun.error}
               onSave={(values) => saveFromReceipt.mutate(values)}
@@ -398,10 +417,17 @@ export function ConfirmExpenseScreen() {
   const save = useMutation({
     mutationFn: async (v: { values: ExpenseValues; submit: boolean }) => {
       await api('PATCH', `/corp/expenses/${id}`, v.values);
-      if (v.submit) await api('POST', `/corp/expenses/${id}/submit`);
-      return v.submit;
+      if (!v.submit) return null;
+      return api<ExpenseRow>('POST', `/corp/expenses/${id}/submit`);
     },
-    onSuccess: (submitted) => {
+    onSuccess: async (submitted) => {
+      if (submitted) {
+        const key = ['expense', id];
+        await qc.cancelQueries({ queryKey: key });
+        qc.setQueryData<ExpenseDetail>(key, (current) => current && ({ ...current, ...submitted }));
+        void qc.invalidateQueries({ queryKey: ['reimbursements'] });
+        void qc.invalidateQueries({ queryKey: ['reports'] });
+      }
       refresh();
       if (submitted) nav.replace('ExpenseDetail', { id });
     },
@@ -520,6 +546,22 @@ export function ConfirmExpenseScreen() {
       )}
 
       <Panel title="Review the details" icon={Sparkles} tone="purple">
+        {me.data?.organization?.role === 'EMPLOYEE' && (
+          <Text className="mb-3 text-sm text-slate-600">
+            Confirm the receipt details to send this expense to your assigned manager for approval.
+          </Text>
+        )}
+        {me.data?.organization?.role === 'MANAGER' && (
+          <Text className="mb-3 text-sm text-slate-600">
+            Your receipt is approved automatically after you confirm the details and it passes submission checks. Finance receives a notification.
+          </Text>
+        )}
+        {me.data?.organization?.role === 'FINANCE_ADMIN' && (
+          <Text className="mb-3 text-sm text-slate-600">
+            Company rules decide whether this expense is approved automatically or needs review.
+            If it needs review, another eligible approver must decide.
+          </Text>
+        )}
         {violationError && (
           <View className="mb-4">
             <Text className="mb-2 text-xs font-semibold text-rose-800">
@@ -543,7 +585,7 @@ export function ConfirmExpenseScreen() {
             paidBy: 'This is not on most receipts. Please check how you paid.',
           }}
           allowDraft
-          submitLabel="Confirm and submit for approval"
+          submitLabel="Confirm and submit expense"
           secondaryLabel="Save changes"
           busy={save.isPending}
           error={violationError ? null : save.error}

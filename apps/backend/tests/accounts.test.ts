@@ -174,6 +174,18 @@ describe('chart of accounts', () => {
       assert.equal(child.name, 'Local, taxi');
       assert.equal(child.description, 'Taxi, auto and metro');
     });
+    it('imports multiple write batches with parent links in one transaction', async () => {
+      const records = Array.from({ length: 105 }, (_, i) => `BATCH${i},Batch account ${i},,${i === 104 ? '' : 'BATCH104'}`);
+      const result = await t.call('POST', '/corp/accounts/import', fin.token, {
+        csv: ['code,name,description,parentCode', ...records].join('\n'),
+      });
+      assert.equal(result.status, 201, JSON.stringify(result.body));
+      assert.equal(result.body.created, 105);
+      const rows = (await t.call('GET', '/corp/accounts', fin.token)).body;
+      const parent = rows.find((row: { code: string }) => row.code === 'BATCH104');
+      assert.equal(rows.filter((row: { parentId: string }) => row.parentId === parent.id).length, 104);
+    });
+
     it('can point at an account that already exists', async () => {
       const r = await imp(fin, 'code,name,parentCode\nIMP-4,Hotels,IMP-1');
       assert.equal(r.status, 201);

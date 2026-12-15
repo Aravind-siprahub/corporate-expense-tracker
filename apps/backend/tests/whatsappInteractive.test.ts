@@ -329,7 +329,7 @@ describe('the interactive WhatsApp conversation (mocked Meta, simulated signed w
     assert.ok(text.includes('Your expense is available in the Corporate Expense Tracker dashboard.'));
     assert.ok(!text.includes('Open expense:'), 'no link without a usable application address');
     const after_ = await t.prisma.expense.findUnique({ where: { id: e.id } });
-    assert.equal(after_.status, 'PENDING_APPROVAL');
+    assert.equal(after_.status, 'PENDING_MANAGER_APPROVAL');
     assert.equal(after_.approverId, mgr.memberId, 'routed to the employee\'s manager');
     const trail = (await audits(fin.orgId, 'expense.submitted', e.id)).length + (await audits(fin.orgId, 'expense.confirmed', e.id)).length + (await audits(fin.orgId, 'expense.routed', e.id)).length;
     assert.equal(trail, 3, 'confirmed, submitted and routed are all in the audit history');
@@ -432,7 +432,7 @@ describe('the interactive WhatsApp conversation (mocked Meta, simulated signed w
     const gone = (await incoming(buttonMsg(empNo, `xc:${e.id}`, 'Yes, cancel'))).out[0];
     assert.equal(gone.body.text.body, 'Your expense draft has been cancelled. You can send another receipt whenever you are ready.');
     assert.equal(await t.prisma.expense.findUnique({ where: { id: e.id } }), null, 'the draft is gone');
-    assert.equal((await t.prisma.expense.findUnique({ where: { id: confirmedId } })).status, 'PENDING_APPROVAL', 'a submitted expense is never touched');
+    assert.equal((await t.prisma.expense.findUnique({ where: { id: confirmedId } })).status, 'PENDING_MANAGER_APPROVAL', 'a submitted expense is never touched');
     // an old button on the cancelled draft finds nothing
     assert.match((await incoming(buttonMsg(empNo, `cf:${e.id}`))).out[0].body.text.body, /could not find that expense/);
   });
@@ -450,7 +450,7 @@ describe('the interactive WhatsApp conversation (mocked Meta, simulated signed w
     // the OLD draft's button confirms the old draft, not the newest
     const { out } = await incoming(buttonMsg(empNo, `cf:${a.id}`));
     assert.ok(out[0].body.text.body.includes(`Expense ID: ${expenseRef(a.id)}`));
-    assert.equal((await t.prisma.expense.findUnique({ where: { id: a.id } })).status, 'PENDING_APPROVAL');
+    assert.equal((await t.prisma.expense.findUnique({ where: { id: a.id } })).status, 'PENDING_MANAGER_APPROVAL');
     assert.equal((await t.prisma.expense.findUnique({ where: { id: b.id } })).status, 'NEEDS_CONFIRMATION', 'the other draft is untouched');
     // a typed YES goes to the one the chat is currently following
     assert.ok((await incoming(textMsg(empNo, 'YES'))).out[0].body.text.body.includes(`Expense ID: ${expenseRef(b.id)}`));
@@ -467,7 +467,7 @@ describe('the interactive WhatsApp conversation (mocked Meta, simulated signed w
     assert.ok(review.includes('exceeds the configured spending limit and has been submitted for additional review'));
     assert.ok(review.includes('Limit: ₹400.00. This expense: ₹450.00.'), 'the limit comes from the rule, not from us');
     assert.match(review, /Reason: .*₹400/);
-    assert.equal((await t.prisma.expense.findUnique({ where: { id: g.id } })).status, 'PENDING_APPROVAL');
+    assert.equal((await t.prisma.expense.findUnique({ where: { id: g.id } })).status, 'PENDING_MANAGER_APPROVAL');
 
     await clearRules();
     await t.call('POST', '/corp/policies', fin.token, { name: 'Cap 300', type: 'PER_EXPENSE_LIMIT', params: { maxAmountMinor: 30000 }, severity: 'BLOCK' });
@@ -489,11 +489,12 @@ describe('the interactive WhatsApp conversation (mocked Meta, simulated signed w
     await clearRules();
   });
 
-  it('a manager\'s own expense goes to finance, never to the manager', async () => {
-    await sendReceipt(mgrNo, { merchant: 'Manager Lunch', amountMinor: 33300 });
+  it('a manager\'s own receipt is automatically approved', async () => {
+    const { out } = await sendReceipt(mgrNo, { merchant: 'Manager Lunch', amountMinor: 33300 });
     const e = await lastExpense(mgr);
-    const text: string = (await incoming(buttonMsg(mgrNo, `cf:${e.id}`))).out[0].body.text.body;
-    assert.ok(text.includes('Status: Pending finance approval'));
+    assert.equal(e.status, 'APPROVED');
+    assert.ok(out.some((m) => m.body.text?.body.includes('Status: Approved automatically')));
+    assert.ok(out.every((m) => !m.body.interactive));
     const row = await t.prisma.expense.findUnique({ where: { id: e.id } });
     assert.notEqual(row.approverId, mgr.memberId);
   });
@@ -640,7 +641,7 @@ describe('the interactive WhatsApp conversation (mocked Meta, simulated signed w
     await incoming(listMsg(empNo, `ef:purpose:${c.id}`));
     const answered = (await incoming(textMsg(empNo, 'Client visit in Chennai'))).out[0].body.text.body;
     assert.match(answered, /sent back to the approver/);
-    assert.equal((await t.prisma.expense.findUnique({ where: { id: c.id } })).status, 'PENDING_APPROVAL');
+    assert.equal((await t.prisma.expense.findUnique({ where: { id: c.id } })).status, 'PENDING_MANAGER_APPROVAL');
   });
 
   it('nobody approves their own expense, and an employee cannot decide at all', async () => {
@@ -648,7 +649,7 @@ describe('the interactive WhatsApp conversation (mocked Meta, simulated signed w
     const e = await lastExpense(emp);
     await incoming(buttonMsg(empNo, `cf:${e.id}`));
     assert.equal((await t.call('POST', `/corp/approvals/${e.id}/decision`, emp.token, { decision: 'APPROVED' })).status, 403);
-    assert.equal((await t.prisma.expense.findUnique({ where: { id: e.id } })).status, 'PENDING_APPROVAL');
+    assert.equal((await t.prisma.expense.findUnique({ where: { id: e.id } })).status, 'PENDING_MANAGER_APPROVAL');
   });
 
   it('outside the 24-hour window no free-form message is attempted, and the notice is recorded as unavailable', async () => {

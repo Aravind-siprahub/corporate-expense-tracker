@@ -3,6 +3,8 @@ import { useQuery } from '@tanstack/react-query';
 import { Building2, Camera, Sparkles } from 'lucide-react';
 import { api } from '../../_lib/api';
 import { ROLE_LABEL } from '../../_lib/types';
+import type { ExpenseRow } from '../../_lib/expense';
+import { inr } from '../../_lib/format';
 import { Loading, Notice, PageHeader, Panel, btn, btnGhost, useMe } from '../../_components/Shell';
 
 interface Org {
@@ -51,6 +53,12 @@ export default function Home() {
   const me = useMe();
   const org = useQuery({ queryKey: ['organization'], queryFn: () => api<Org>('GET', '/corp/organization') });
   const m = me.data?.organization;
+  const approved = useQuery({
+    queryKey: ['expenses', 'recent-approved'],
+    queryFn: () => api<{ items: ExpenseRow[]; total: number }>('GET', '/corp/expenses?scope=all&status=APPROVED&limit=5'),
+    enabled: m?.role === 'FINANCE_ADMIN',
+    refetchInterval: 30_000,
+  });
   if (org.isLoading) return <Loading />;
 
   return (
@@ -88,10 +96,25 @@ export default function Home() {
           </dl>
         </Panel>
       )}
-      {m?.role === 'FINANCE_ADMIN' && <AiAccuracy />}
-      <p className="mt-6 max-w-xl text-sm text-slate-500">
-        Expenses you submit are reviewed by your manager, or by the finance team when you have none.
-      </p>
+      {m?.role === 'FINANCE_ADMIN' && (
+        <>
+          <Panel title={`Approved expenses (${approved.data?.total ?? 0})`} className="mt-5 max-w-xl">
+            {approved.isLoading && <Loading />}
+            <Notice error={approved.error} />
+            {approved.data?.items.length === 0 && <p className="text-sm text-slate-500">No approved expenses yet.</p>}
+            <ul className="divide-y divide-slate-100">
+              {approved.data?.items.map((expense) => (
+                <li key={expense.id}>
+                  <Link to={`/expenses/${expense.id}`} className="flex justify-between gap-4 py-3 text-sm text-blue-700 hover:underline">
+                    <span>{expense.merchant}</span><span>{inr(expense.amountMinor)}</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </Panel>
+          <AiAccuracy />
+        </>
+      )}
     </>
   );
 }

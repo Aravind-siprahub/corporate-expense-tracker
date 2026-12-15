@@ -14,11 +14,11 @@ import {
   Sparkles,
 } from 'lucide-react-native';
 import { api } from '../lib/api';
+import { approvalQueueOptions } from '../lib/approvalQueue';
 import { dayLabel, inr } from '../lib/format';
 import {
   ROLE_LABEL,
   type AiAccuracy,
-  type ApprovalQueuePage,
   type ExpensePage,
   type OrgProfile,
 } from '../lib/types';
@@ -33,7 +33,6 @@ import {
   PageHeader,
   Panel,
   Screen,
-  StatCard,
   colors,
   useLiveRefetch,
   useMe,
@@ -85,6 +84,7 @@ export function DashboardScreen() {
   const m = me.data?.organization;
   const hasOrganization = !!m;
   const isApprover = m?.role === 'MANAGER' || m?.role === 'FINANCE_ADMIN';
+  const isFinance = m?.role === 'FINANCE_ADMIN';
 
   const org = useQuery({
     queryKey: ['organization'],
@@ -93,8 +93,10 @@ export function DashboardScreen() {
   });
 
   const recent = useQuery({
-    queryKey: ['expenses', 'recent-mine'],
-    queryFn: () => api<ExpensePage>('GET', '/corp/expenses?scope=mine&limit=5'),
+    queryKey: ['expenses', isFinance ? 'recent-approved' : 'recent-mine'],
+    queryFn: () => api<ExpensePage>('GET', isFinance
+      ? '/corp/expenses?scope=all&status=APPROVED&limit=5'
+      : '/corp/expenses?scope=mine&limit=5'),
     refetchInterval: live,
   });
 
@@ -105,8 +107,7 @@ export function DashboardScreen() {
   });
 
   const approvals = useQuery({
-    queryKey: ['approvals', 'count'],
-    queryFn: () => api<ApprovalQueuePage>('GET', '/corp/approvals?view=pending&limit=1'),
+    ...approvalQueueOptions('pending'),
     enabled: isApprover,
     refetchInterval: live,
   });
@@ -146,7 +147,7 @@ export function DashboardScreen() {
         if (isApprover) void approvals.refetch();
         if (m) void refetchNotifications();
       }}
-      refreshing={org.isRefetching || recent.isRefetching}
+      refreshing={org.isRefetching || recent.isRefetching || (isApprover && approvals.isRefetching)}
     >
       <PageHeader
         title={`Hello, ${me.data?.user.name ?? ''}`}
@@ -186,7 +187,8 @@ export function DashboardScreen() {
         </View>
       </View>
 
-      <Notice error={org.error ?? recent.error} />
+      <Notice error={org.error} onRetry={() => void org.refetch()} retrying={org.isFetching} />
+      <Notice error={recent.error} onRetry={() => void recent.refetch()} retrying={recent.isFetching} />
 
       {waitingToConfirm.length > 0 && (
         <View className="rounded-2xl border border-amber-300 bg-amber-50 p-3.5">
@@ -219,15 +221,36 @@ export function DashboardScreen() {
         </View>
       )}
 
-      {isApprover && waitingApprovals > 0 && (
-        <StatCard
-          label="Waiting for your decision"
-          value={`${waitingApprovals} expense${waitingApprovals === 1 ? '' : 's'}`}
+      {isApprover && (
+        <Panel
+          title={approvals.data ? `Waiting for your decision (${waitingApprovals})` : 'Waiting for your decision'}
           tone="green"
           icon={CheckSquare}
-          hint="Tap to open your approval queue"
-          onPress={() => nav.navigate('Approvals')}
-        />
+          action={
+            <Pressable accessibilityRole="button" onPress={() => nav.navigate('Approvals')} hitSlop={8}>
+              <Text className="text-sm font-medium text-primary-600">View all</Text>
+            </Pressable>
+          }
+        >
+          <Notice error={approvals.error} onRetry={() => void refetchApprovals()} retrying={approvals.isFetching} />
+          {approvals.isLoading && <Loading />}
+          {approvals.data?.items.length === 0 && <Text className="text-sm text-slate-500">No expenses are waiting for your decision.</Text>}
+          {approvals.data?.items.slice(0, 3).map((expense) => (
+            <Pressable
+              key={expense.id}
+              accessibilityRole="button"
+              onPress={() => nav.navigate('ExpenseDetail', { id: expense.id })}
+              className="flex-row items-center gap-3 border-t border-slate-100 py-3 active:bg-slate-50"
+            >
+              <View className="min-w-0 flex-1">
+                <Text numberOfLines={1} className="text-sm font-semibold text-slate-800">{expense.merchant}</Text>
+                <Text numberOfLines={1} className="text-xs text-slate-500">{expense.submitter.name}</Text>
+              </View>
+              <Text className="text-sm font-semibold text-slate-900">{inr(expense.amountMinor)}</Text>
+              <ChevronRight size={16} color={colors.chevron} />
+            </Pressable>
+          ))}
+        </Panel>
       )}
 
       {org.isLoading ? (
@@ -260,7 +283,7 @@ export function DashboardScreen() {
       ) : null}
 
       <Panel
-        title="Your recent expenses"
+        title={isFinance ? `Approved expenses (${recent.data?.total ?? 0})` : 'Your recent expenses'}
         icon={Receipt}
         tone="purple"
         action={
@@ -277,12 +300,12 @@ export function DashboardScreen() {
       >
         {recent.isLoading ? (
           <Loading />
-        ) : (recent.data?.items.length ?? 0) === 0 ? (
+        ) : recent.isError && !recent.data ? null : (recent.data?.items.length ?? 0) === 0 ? (
           <EmptyState
             icon={Receipt}
-            title="No expenses yet"
-            text="Scan a receipt or add your first business expense."
-            action={
+            title={isFinance ? 'No approved expenses yet' : 'No expenses yet'}
+            text={isFinance ? 'Approved expenses appear here.' : 'Scan a receipt or add your first business expense.'}
+            action={isFinance ? undefined :
               <Btn
                 label="Scan a receipt"
                 icon={Camera}

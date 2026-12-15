@@ -77,15 +77,19 @@ describe('mobile notifications', () => {
       });
       assert.equal(result.status, 200, JSON.stringify(result.body));
     }
+    const financeInbox = await t.call('GET', path, finance.token);
+    assert.ok(financeInbox.body.items.some((item: { type: string; expenseId: string }) =>
+      item.type === 'FINANCE_REVIEW' && item.expenseId === id));
+    assert.equal((await t.call('POST', `/corp/approvals/${id}/decision`, finance.token, { decision: 'APPROVED' })).body.status, 'APPROVED');
     const payout = await t.call('POST', `/corp/reimbursements/${id}/mark`, finance.token, {
       reimbursedAt: expenseDate,
       reference: 'UTR-NOTIFICATION-01',
     });
     assert.equal(payout.status, 200, JSON.stringify(payout.body));
     const inbox = await t.call('GET', path, employee.token);
-    assert.equal(inbox.body.unreadCount, 4);
+    assert.equal(inbox.body.unreadCount, 5);
     assert.deepEqual(inbox.body.items.map((item: { type: string }) => item.type).sort(), [
-      'APPROVED', 'NEEDS_CLARIFICATION', 'REIMBURSED', 'REJECTED',
+      'APPROVED', 'MANAGER_APPROVED', 'NEEDS_CLARIFICATION', 'REIMBURSED', 'REJECTED',
     ]);
     assert.equal((await t.call('POST', `${path}/read-all`, employee.token)).status, 200);
     assert.equal((await t.call('GET', path, employee.token)).body.unreadCount, 0);

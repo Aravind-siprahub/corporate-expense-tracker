@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Pressable, Share, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -9,27 +9,25 @@ import {
   CheckCircle2,
   ChevronRight,
   Clock,
-  Download,
   FileSpreadsheet,
   TrendingUp,
   Users,
   Wallet,
 } from 'lucide-react-native';
-import { api, apiText } from '../lib/api';
+import { api } from '../lib/api';
 import { dayLabel, inr, monthLabel, toISODate } from '../lib/format';
 import {
   SEVERITY_LABEL,
   type ReportByAccount,
+  type ReportByDepartment,
   type ReportByEmployee,
   type ReportGst,
-  type ReportKind,
   type ReportSummary,
   type ReportTrend,
   type ReportViolations,
 } from '../lib/types';
 import { Badge, SeverityBadge } from '../CorpWidgets';
 import {
-  Btn,
   Chip,
   DateField,
   EmptyState,
@@ -43,7 +41,7 @@ import {
   useMe,
 } from '../ui';
 
-type BreakdownTab = 'by-account' | 'by-employee' | 'violations' | 'gst';
+type BreakdownTab = 'by-account' | 'by-employee' | 'by-department' | 'violations' | 'gst';
 
 function daysAgoIso(days: number): string {
   const d = new Date();
@@ -197,6 +195,30 @@ function ByEmployeeView({ data }: { data: ReportByEmployee | undefined }) {
           </View>
         ))}
       </View>
+    </Panel>
+  );
+}
+
+function ByDepartmentView({ data }: { data: ReportByDepartment | undefined }) {
+  const items = data?.items ?? [];
+  return (
+    <Panel title="Approved spend by department" icon={Users} tone="purple">
+      {items.length ? (
+        <View className="divide-y divide-slate-100">
+          <Text className="pb-2 text-xs text-slate-500">Grouped by current department assignment.</Text>
+          {items.map((item) => (
+            <View key={item.departmentId ?? 'unassigned'} className="flex-row items-center gap-3 py-3">
+              <View className="min-w-0 flex-1">
+                <Text className="text-sm font-semibold text-slate-800">{item.name}</Text>
+                <Text className="text-xs text-slate-500">
+                  {item.count} {item.count === 1 ? 'expense' : 'expenses'}{item.costCentre ? ` · ${item.costCentre}` : ''}
+                </Text>
+              </View>
+              <Text className="text-sm font-bold text-slate-900">{inr(item.amountMinor)}</Text>
+            </View>
+          ))}
+        </View>
+      ) : <EmptyState icon={Users} title="No approved spend in this period" />}
     </Panel>
   );
 }
@@ -404,8 +426,6 @@ export function ReportsScreen() {
   const [from, setFrom] = useState(monthStartIso);
   const [to, setTo] = useState(() => toISODate(new Date()));
   const [tab, setTab] = useState<BreakdownTab>('by-account');
-  const [exporting, setExporting] = useState(false);
-  const [exportError, setExportError] = useState<unknown>(null);
 
   const rangeValid = Boolean(from && to && from <= to);
   const rangeQs = `from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
@@ -434,6 +454,12 @@ export function ReportsScreen() {
     queryKey: ['reports', 'by-employee', from, to],
     queryFn: () => api<ReportByEmployee>('GET', `/corp/reports/by-employee?${rangeQs}`),
     enabled: canView && rangeValid && tab === 'by-employee',
+  });
+
+  const byDepartmentQ = useQuery({
+    queryKey: ['reports', 'by-department', from, to],
+    queryFn: () => api<ReportByDepartment>('GET', `/corp/reports/by-department?${rangeQs}`),
+    enabled: canView && rangeValid && tab === 'by-department',
   });
 
   const violationsQ = useQuery({
@@ -468,37 +494,23 @@ export function ReportsScreen() {
     );
   }
 
-  const exportKind = (report: ReportKind) => {
-    setExportError(null);
-    setExporting(true);
-    apiText(`/corp/reports/export?report=${report}&${rangeQs}`)
-      .then((csv) =>
-        Share.share({
-          title: `report-${report}-${from}-to-${to}.csv`,
-          message: csv,
-        }),
-      )
-      .catch((err) => setExportError(err))
-      .finally(() => setExporting(false));
-  };
-
-  const activeError =
-    (!rangeValid ? new Error('End date must be on or after the start date.') : null) ??
-    exportError ??
-    summaryQ.error ??
-    trendQ.error ??
-    byAccountQ.error ??
-    byEmployeeQ.error ??
-    violationsQ.error ??
-    gstQ.error;
+  const activeQuery = {
+    'by-account': byAccountQ,
+    'by-employee': byEmployeeQ,
+    'by-department': byDepartmentQ,
+    violations: violationsQ,
+    gst: gstQ,
+  }[tab];
 
   const s = summaryQ.data;
 
   const refreshAll = () => {
-    void summaryQ.refetch();
     void trendQ.refetch();
+    if (!rangeValid) return;
+    void summaryQ.refetch();
     if (tab === 'by-account') void byAccountQ.refetch();
     if (tab === 'by-employee') void byEmployeeQ.refetch();
+    if (tab === 'by-department') void byDepartmentQ.refetch();
     if (tab === 'violations') void violationsQ.refetch();
     if (tab === 'gst') void gstQ.refetch();
   };
@@ -508,22 +520,16 @@ export function ReportsScreen() {
       title="Reports & GST"
       subtitle={
         role === 'FINANCE_ADMIN'
-          ? 'Organisation-wide spend, GST input tax, rule compliance, and CSV exports'
-          : 'Spend, compliance, and CSV exports for your team'
+          ? 'Organisation-wide spend, GST input tax and policy compliance'
+          : 'Spend and policy compliance for your team'
       }
       onRefresh={refreshAll}
       refreshing={summaryQ.isRefetching}
-      action={
-        <Btn
-          label={exporting ? 'Exporting…' : 'Export CSV'}
-          variant="ghost"
-          icon={Download}
-          disabled={exporting || !rangeValid}
-          onPress={() => exportKind(tab)}
-        />
-      }
     >
-      <Notice error={activeError} />
+      {!rangeValid && <Notice error="Choose an end date on or after the start date." />}
+      {rangeValid && <Notice error={activeQuery.error} onRetry={() => void activeQuery.refetch()} retrying={activeQuery.isFetching} />}
+      {rangeValid && <Notice error={summaryQ.error} onRetry={() => void summaryQ.refetch()} retrying={summaryQ.isFetching} />}
+      <Notice error={trendQ.error} onRetry={() => void trendQ.refetch()} retrying={trendQ.isFetching} />
 
       <Panel title="Date range" icon={BarChart3} tone="blue">
         <View className="gap-3">
@@ -571,13 +577,6 @@ export function ReportsScreen() {
               />
             </View>
           </View>
-          <Btn
-            label={exporting ? 'Exporting…' : 'Export full expenses CSV'}
-            variant="ghost"
-            icon={FileSpreadsheet}
-            disabled={exporting || !rangeValid}
-            onPress={() => exportKind('expenses')}
-          />
         </View>
       </Panel>
 
@@ -622,7 +621,7 @@ export function ReportsScreen() {
         </View>
       ) : null}
 
-      <TrendSection data={trendQ.data} />
+      {trendQ.data && <TrendSection data={trendQ.data} />}
 
       <View className="flex-row flex-wrap gap-2">
         <Chip
@@ -636,6 +635,11 @@ export function ReportsScreen() {
           onPress={() => setTab('by-employee')}
         />
         <Chip
+          label="By department"
+          active={tab === 'by-department'}
+          onPress={() => setTab('by-department')}
+        />
+        <Chip
           label={`Violations${s ? ` (${s.violationCount})` : ''}`}
           active={tab === 'violations'}
           onPress={() => setTab('violations')}
@@ -647,11 +651,13 @@ export function ReportsScreen() {
         />
       </View>
 
-      {tab === 'by-account' &&
+      {rangeValid && tab === 'by-account' && (byAccountQ.isLoading || byAccountQ.data) &&
         (byAccountQ.isLoading ? <Loading /> : <ByAccountView data={byAccountQ.data} />)}
-      {tab === 'by-employee' &&
+      {rangeValid && tab === 'by-employee' && (byEmployeeQ.isLoading || byEmployeeQ.data) &&
         (byEmployeeQ.isLoading ? <Loading /> : <ByEmployeeView data={byEmployeeQ.data} />)}
-      {tab === 'violations' &&
+      {rangeValid && tab === 'by-department' && (byDepartmentQ.isLoading || byDepartmentQ.data) &&
+        (byDepartmentQ.isLoading ? <Loading /> : <ByDepartmentView data={byDepartmentQ.data} />)}
+      {rangeValid && tab === 'violations' && (violationsQ.isLoading || violationsQ.data) &&
         (violationsQ.isLoading ? (
           <Loading />
         ) : (
@@ -660,7 +666,7 @@ export function ReportsScreen() {
             onOpenExpense={(id) => nav.navigate('ExpenseDetail', { id })}
           />
         ))}
-      {tab === 'gst' &&
+      {rangeValid && tab === 'gst' && (gstQ.isLoading || gstQ.data) &&
         (gstQ.isLoading ? (
           <Loading />
         ) : (

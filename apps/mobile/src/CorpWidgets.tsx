@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Alert, Image, Pressable, Text, View } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import { AlertTriangle, Copy, FileText, ShieldAlert, ShieldCheck } from 'lucide-react-native';
@@ -48,7 +48,7 @@ export function SeverityBadge({ severity, label }: { severity: PolicySeverity; l
   return <Badge label={label ?? SEVERITY_LABEL[severity]} tone={SEVERITY_TONE[severity]} />;
 }
 
-export function ViolationList({ items }: { items: Violation[] }) {
+export function ViolationList({ items, action }: { items: Violation[]; action?: (v: Violation) => ReactNode }) {
   if (items.length === 0) return null;
   return (
     <View className="gap-2.5">
@@ -59,7 +59,7 @@ export function ViolationList({ items }: { items: Violation[] }) {
         const iconColor = isBlock ? colors.danger : isReview ? colors.primary : colors.warn;
         return (
           <View
-            key={`${v.code}-${i}`}
+            key={v.id ?? `${v.code}-${i}`}
             className={`flex-row items-start gap-2.5 rounded-xl border p-3 ${
               isBlock
                 ? 'border-rose-200 bg-rose-50'
@@ -74,9 +74,11 @@ export function ViolationList({ items }: { items: Violation[] }) {
                 <Text className="text-xs font-semibold text-slate-800">
                   {v.policyName} <Text className="font-normal text-slate-400">(v{v.policyVersion})</Text>
                 </Text>
-                <SeverityBadge severity={v.severity} />
+                {v.waivedAt ? <Badge label="Waived" tone="slate" /> : <SeverityBadge severity={v.severity} />}
               </View>
               <Text className="mt-1 text-xs leading-5 text-slate-700">{v.message}</Text>
+              {v.waivedAt && <Text className="mt-1 text-xs text-slate-700">Waiver reason: {v.waiverReason}</Text>}
+              {action?.(v)}
             </View>
           </View>
         );
@@ -191,7 +193,7 @@ export function DuplicateNotice({ d, onChanged }: { d?: Duplicates; onChanged?: 
   if (items.length === 0 && (d.hiddenCount === 0 || hidden.length > 0)) return null;
 
   const remove = (id: string) =>
-    Alert.alert('Delete that copy', 'Delete the other, unconfirmed copy of this expense? Its receipt stays saved.', [
+    Alert.alert('Delete duplicate expense?', 'This deletes the unconfirmed copy. Its receipt stays saved.', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',

@@ -15,6 +15,7 @@ describe('reports, GST export, and audit log viewer (Phase 17)', () => {
   let empUnrelated: TestUser;
   let otherFin: TestUser;
   let travelAccId: string;
+  let teamExpenseId: string;
 
   const from = isoDaysAgo(15);
   const to = isoDaysAgo(0);
@@ -28,7 +29,9 @@ describe('reports, GST export, and audit log viewer (Phase 17)', () => {
     await t.createOrg(fin, 'Acme Reports Pvt Ltd');
     await t.addMember(fin, mgr, 'MANAGER');
     await t.addMember(fin, emp, 'EMPLOYEE', mgr.memberId);
-    await t.addMember(fin, empUnrelated, 'EMPLOYEE'); // not managed by mgr
+    const mgr2 = await t.register('Mgr2');
+    await t.addMember(fin, mgr2, 'MANAGER');
+    await t.addMember(fin, empUnrelated, 'EMPLOYEE', mgr2.memberId);
     await t.createOrg(otherFin, 'Other Reports Org');
 
     const accRes = await t.call('POST', '/corp/accounts', fin.token, {
@@ -64,10 +67,12 @@ describe('reports, GST export, and audit log viewer (Phase 17)', () => {
       submit: true,
     });
     assert.equal(e1.status, 201, JSON.stringify(e1.body));
+    teamExpenseId = e1.body.id;
     assert.equal(
       (await t.call('POST', `/corp/approvals/${e1.body.id}/decision`, mgr.token, { decision: 'APPROVED' })).status,
       200,
     );
+    assert.equal((await t.call('POST', `/corp/approvals/${e1.body.id}/decision`, fin.token, { decision: 'APPROVED' })).body.status, 'APPROVED');
     // Mark e1 reimbursed so reimbursement breakdown has both reimbursed and pending
     assert.equal(
       (
@@ -93,6 +98,7 @@ describe('reports, GST export, and audit log viewer (Phase 17)', () => {
       submit: true,
     });
     assert.equal(e2.status, 201);
+    assert.equal((await t.call('POST', `/corp/approvals/${e2.body.id}/decision`, mgr2.token, { decision: 'APPROVED' })).body.status, 'PENDING_FINANCE_APPROVAL');
     assert.equal(
       (await t.call('POST', `/corp/approvals/${e2.body.id}/decision`, fin.token, { decision: 'APPROVED' })).status,
       200,
@@ -100,7 +106,7 @@ describe('reports, GST export, and audit log viewer (Phase 17)', () => {
 
     // 3) Other org expense (must never appear in Acme reports)
     const otherEmp = await t.register('OtherEmp');
-    await t.addMember(otherFin, otherEmp, 'EMPLOYEE');
+    await t.addMember(otherFin, otherEmp, 'MANAGER');
     const eOther = await t.call('POST', '/corp/expenses', otherEmp.token, {
       merchant: 'Other Org Vendor',
       expenseDate: expDay,
@@ -241,6 +247,77 @@ describe('reports, GST export, and audit log viewer (Phase 17)', () => {
     assert.ok(!finCsv.body.includes('Other Org Vendor'));
   });
 
+  it('scopes department administration, assignment, reporting and CSV export', async () => {
+    const path = '/corp/departments';
+    const qs = `from=${from}&to=${to}`;
+    const reportPath = `/corp/reports/by-department?${qs}`;
+    assert.equal((await t.call('GET', reportPath, emp.token)).status, 403);
+    assert.equal((await t.call('POST', path, mgr.token, { name: 'Travel' })).status, 403);
+    const created = await t.call('POST', path, fin.token, { name: 'Travel', costCentre: 'T01' });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    const id = created.body.id;
+    assert.equal((await t.call('POST', path, fin.token, { name: 'Travel' })).status, 409);
+    assert.equal((await t.call('PATCH', `${path}/${id}`, otherFin.token, { name: 'Hidden' })).status, 404);
+    assert.equal((await t.call('PATCH', `/corp/employees/${otherFin.memberId}`, otherFin.token, { departmentId: id })).status, 404);
+    assert.equal((await t.call('PATCH', `${path}/${id}`, fin.token, { name: 'Client travel' })).status, 200);
+    assert.equal((await t.call('PATCH', `/corp/employees/${emp.memberId}`, fin.token, { departmentId: id })).body.departmentId, id);
+    const managerReport = await t.call('GET', reportPath, mgr.token);
+    assert.equal(managerReport.status, 200);
+    assert.deepEqual(managerReport.body.items, [
+      { departmentId: id, name: 'Client travel', costCentre: 'T01', count: 1, amountMinor: 236_000 },
+    ]);
+    const financeReport = await t.call('GET', reportPath, fin.token);
+    assert.equal(financeReport.body.totalAmountMinor, 826_000);
+    assert.equal(financeReport.body.items.find((item: { departmentId: string | null }) => !item.departmentId)?.amountMinor, 590_000);
+    const csv = await t.call('GET', `/corp/reports/export?report=by-department&${qs}`, mgr.token);
+    assert.equal(csv.status, 200);
+    assert.match(csv.body, /Client travel,T01,1,2360\.00/);
+    assert.equal((await t.call('DELETE', `${path}/${id}`, fin.token)).status, 204);
+    const unassigned = await t.call('GET', reportPath, mgr.token);
+    assert.equal(unassigned.body.items[0].name, 'Unassigned');
+  });
+
+  it('requires an eligible reviewer and an audited reason to waive a policy violation', async () => {
+    const detailPath = `/corp/expenses/${teamExpenseId}`;
+    const detail = await t.call('GET', detailPath, mgr.token);
+    assert.equal(detail.body.canWaiveViolations, true);
+    const v = detail.body.policyCheck.violations.find((item: { severity: string }) => item.severity === 'WARN');
+    assert.ok(v?.id);
+    const path = `/corp/violations/${v.id}/waive`;
+    const reason = 'Finance confirmed the travel exception';
+    assert.equal((await t.call('POST', path, emp.token, { reason })).status, 403);
+    assert.equal((await t.call('POST', path, otherFin.token, { reason })).status, 404);
+    assert.equal((await t.call('POST', path, mgr.token, { reason: '   ' })).status, 400);
+    const own = await t.call('POST', '/corp/expenses', mgr.token, {
+      merchant: 'Manager train ticket',
+      expenseDate: expDay,
+      amountMinor: 120_000,
+      paymentMethod: 'CARD',
+      businessPurpose: 'Client visit',
+      submit: true,
+    });
+    assert.equal(own.status, 201);
+    const ownDetail = await t.call('GET', `/corp/expenses/${own.body.id}`, mgr.token);
+    assert.equal(ownDetail.body.canWaiveViolations, false);
+    const ownViolation = ownDetail.body.policyCheck.violations[0];
+    assert.ok(ownViolation?.id);
+    assert.equal((await t.call('POST', `/corp/violations/${ownViolation.id}/waive`, mgr.token, { reason })).status, 403);
+    // A historical blocking row can exist even though today's submission flow prevents it.
+    const { id: oldId, createdAt, ...snapshot } = await t.prisma.policyViolation.findUnique({ where: { id: v.id } });
+    const blocked = await t.prisma.policyViolation.create({ data: { ...snapshot, severity: 'BLOCK' } });
+    assert.equal((await t.call('POST', `/corp/violations/${blocked.id}/waive`, fin.token, { reason })).status, 409);
+    const attempts = await Promise.all([mgr, fin].map((actor) => t.call('POST', path, actor.token, { reason })));
+    assert.deepEqual(attempts.map((attempt) => attempt.status).sort(), [200, 409]);
+    const updated = await t.call('GET', detailPath, emp.token);
+    assert.equal(updated.body.status, 'APPROVED');
+    assert.equal(updated.body.canWaiveViolations, false);
+    const waived = updated.body.policyCheck.violations.find((item: { id: string }) => item.id === v.id);
+    assert.ok(waived.waivedAt);
+    assert.equal(waived.waiverReason, reason);
+    assert.ok(updated.body.timeline.some((entry: { action: string; after: { reason?: string } | null }) =>
+      entry.action === 'expense.violation_waived' && entry.after?.reason === reason));
+  });
+
   it('serves read-only paginated /corp/audit with filters and passes hash-chain verification', async () => {
     const allAudit = await t.call('GET', '/corp/audit?limit=50', fin.token);
     assert.equal(allAudit.status, 200);
@@ -250,9 +327,9 @@ describe('reports, GST export, and audit log viewer (Phase 17)', () => {
     // Filter by entityType=Report and action=exported
     const reportExports = await t.call('GET', '/corp/audit?entityType=Report&action=exported', fin.token);
     assert.equal(reportExports.status, 200);
-    assert.equal(reportExports.body.total, 2);
-    assert.equal(reportExports.body.items[0].action, 'reports.exported');
-    assert.equal(reportExports.body.items[0].actor.name, 'Fin');
+    assert.equal(reportExports.body.total, 3);
+    assert.ok(reportExports.body.items.every((row: { action: string }) => row.action === 'reports.exported'));
+    assert.ok(reportExports.body.items.some((row: { actor: { name: string } }) => row.actor.name === 'Fin'));
 
     // Verify hash chain remains intact across all new audit actions
     const verify = await t.call('GET', '/corp/audit/verify', fin.token);

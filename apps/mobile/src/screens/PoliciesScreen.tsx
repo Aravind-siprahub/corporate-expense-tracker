@@ -189,28 +189,23 @@ export function PoliciesScreen() {
       }}
       refreshing={list.isRefetching}
     >
-      <Notice
-        error={
-          (formError ? new Error(formError) : null) ??
-          list.error ??
-          update.error ??
-          remove.error
-        }
-      />
+      <Notice error={list.error} onRetry={() => void list.refetch()} retrying={list.isFetching} />
+      <Notice error={formError ?? update.error ?? remove.error} />
 
       {canEdit && (
         <Panel title="Automatic approval" icon={Zap} tone="amber">
           <Text className="mb-3 text-xs text-slate-500">
-            Off: every submitted expense waits for a manager or finance. On: an expense is approved automatically only when no rule asks for a review and it is not above any approval threshold. Needs at least one approval threshold rule.
+            Employee receipts require manager approval. Manager receipts are approved automatically after submission checks. Automatic approval can apply to a finance admin?s own expenses within the configured thresholds when no policy requires review. The system can also approve a clean expense from the only active finance admin.
           </Text>
           <Notice error={setAuto.error} />
+          <Notice error={org.error} onRetry={() => void org.refetch()} retrying={org.isFetching} />
           <View className="flex-row items-center justify-between">
             <Text className="flex-1 text-sm font-medium text-slate-800">
               Approve clean expenses automatically
             </Text>
             <Switch
               value={org.data?.autoApproveEnabled ?? false}
-              disabled={org.isLoading || setAuto.isPending}
+              disabled={!org.data || setAuto.isPending}
               onValueChange={(v) => setAuto.mutate(v)}
               trackColor={{ false: '#cbd5e1', true: colors.primary }}
             />
@@ -218,10 +213,10 @@ export function PoliciesScreen() {
         </Panel>
       )}
 
-      <Panel title={`Rules (${rules.length})`} icon={ShieldCheck} tone="purple">
+      <Panel title={list.data ? `Rules (${rules.length})` : 'Rules'} icon={ShieldCheck} tone="purple">
         {list.isLoading ? (
           <Loading />
-        ) : rules.length === 0 ? (
+        ) : list.isError && !list.data ? null : rules.length === 0 ? (
           <Text className="text-sm text-slate-500">
             {canEdit
               ? 'No rules yet, so every expense is accepted as it is. Add a rule below.'
@@ -355,7 +350,7 @@ export function PoliciesScreen() {
                           label="Delete"
                           active={false}
                           onPress={() =>
-                            Alert.alert('Delete rule', `Delete "${p.name}"?`, [
+                            Alert.alert('Delete rule?', `“${p.name}” will no longer be applied to new expense checks.`, [
                               { text: 'Cancel', style: 'cancel' },
                               {
                                 text: 'Delete',

@@ -184,7 +184,9 @@ export default function ReimbursementsPage() {
     setExportError(null);
     setExporting(true);
     try {
-      const blob = await apiBlob(`/corp/reimbursements/export?status=${status}`);
+      const exportParams = new URLSearchParams({ status, format: 'accounting' });
+      if (search.trim()) exportParams.set('q', search.trim());
+      const blob = await apiBlob(`/corp/reimbursements/export?${exportParams.toString()}`);
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -217,9 +219,9 @@ export default function ReimbursementsPage() {
         subtitle={subtitle}
         action={
           isFinance ? (
-            <button className={btnGhost} onClick={downloadCsv} disabled={exporting}>
+            <button className={btnGhost} onClick={downloadCsv} disabled={exporting || !q.data || totalCount === 0}>
               <Download size={16} />
-              {exporting ? 'Exporting…' : 'Export CSV'}
+              {exporting ? 'Exporting…' : 'Accounting CSV'}
             </button>
           ) : undefined
         }
@@ -263,6 +265,7 @@ export default function ReimbursementsPage() {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search merchant or UTR…"
+            maxLength={100}
             className={`${input} pl-9 py-2`}
           />
         </div>

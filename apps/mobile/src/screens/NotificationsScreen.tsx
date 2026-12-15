@@ -45,11 +45,11 @@ export function NotificationsScreen() {
 
   return (
     <Screen onRefresh={() => void refetch()} refreshing={inbox.isRefetching}>
-      <PageHeader title="Notifications" subtitle={`${unread} unread`} action={unread > 0 ? (
+      <PageHeader title="Notifications" subtitle={inbox.data ? `${unread} unread` : undefined} action={unread > 0 ? (
         <Btn label="Mark all read" variant="ghost" onPress={() => markRead.mutate(undefined)} disabled={markRead.isPending} />
       ) : undefined} />
       {inbox.isPending && <Loading />}
-      {inbox.error && <Notice error={inbox.error} />}
+      <Notice error={inbox.error} onRetry={() => void refetch()} retrying={inbox.isFetching} />
       {markRead.error && <Notice error={markRead.error} />}
       {inbox.isSuccess && !items.length && <EmptyState icon={Bell} title="No notifications yet" />}
       {items.map((item) => (

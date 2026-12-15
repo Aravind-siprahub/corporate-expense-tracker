@@ -244,21 +244,32 @@ accounts.post(
     }
     if (problems.length > 0) {
       problems.sort((a, b) => a.line - b.line);
-      return res.status(400).json({ message: `${problems.length} problem(s) found. Nothing was imported.`, problems: problems.slice(0, 50) });
+      return res.status(400).json({ message: `${problems.length} problem(s) found. Nothing was imported.`, problems });
     }
 
     await prisma.$transaction(async (tx) => {
-      const created = new Map<string, string>();
-      for (const r of rows) {
-        const a = await tx.glAccount.create({
-          data: { organizationId: orgId, code: r.code, name: r.name, description: r.description },
+      for (let i = 0; i < rows.length; i += 100) {
+        await tx.glAccount.createMany({
+          data: rows.slice(i, i + 100).map((row) => ({
+            organizationId: orgId, code: row.code, name: row.name, description: row.description,
+          })),
         });
-        created.set(r.code, a.id);
       }
+      const inserted = await tx.glAccount.findMany({
+        where: { organizationId: orgId, code: { in: rows.map((row) => row.code) } },
+        select: { id: true, code: true },
+      });
+      const created = new Map(inserted.map((row) => [row.code, row.id]));
+      const children = new Map<string, string[]>();
       for (const r of rows) {
         if (!r.parentCode) continue;
         const parentId = created.get(r.parentCode) ?? existingByCode.get(r.parentCode)!;
-        await tx.glAccount.update({ where: { id: created.get(r.code)! }, data: { parentId } });
+        const childIds = children.get(parentId) ?? [];
+        childIds.push(created.get(r.code)!);
+        children.set(parentId, childIds);
+      }
+      for (const [parentId, ids] of children) {
+        await tx.glAccount.updateMany({ where: { organizationId: orgId, id: { in: ids } }, data: { parentId } });
       }
       await audit(tx, {
         orgId,
@@ -269,6 +280,11 @@ accounts.post(
         after: { count: rows.length },
         ip: clientIp(req),
       });
+    }, { timeout: 30_000 }).catch((error: unknown) => {
+      if (error && typeof error === 'object' && 'code' in error && error.code === 'P2002') {
+        throw new HttpError(409, 'An account code was added during this import. Refresh and check the codes. Nothing was imported.');
+      }
+      throw error;
     });
     res.status(201).json({ created: rows.length });
   }),

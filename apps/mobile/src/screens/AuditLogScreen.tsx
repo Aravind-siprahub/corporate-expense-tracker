@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import {
   AlertTriangle,
+  ChevronDown,
   History,
   RefreshCw,
   ShieldCheck,
@@ -36,6 +37,7 @@ const ENTITY_FILTERS = [
   { label: 'Payouts', value: 'Reimbursement' },
   { label: 'Reports', value: 'Report' },
   { label: 'Policies', value: 'Policy' },
+  { label: 'Departments', value: 'Department' },
   { label: 'Accounts', value: 'GlAccount' },
   { label: 'Organisation', value: 'Organization' },
 ] as const;
@@ -65,18 +67,19 @@ function ChainIntegrityCard({
   loading: boolean;
   onRecheck: () => void;
 }) {
-  const ok = verify?.ok !== false;
+  const ok = verify?.ok === true;
+  const hasProblems = verify?.ok === false;
   return (
     <Panel
       title={
         loading
           ? 'Checking audit hash chain…'
           : ok
-            ? 'Tamper-evident chain verified'
-            : 'Audit chain integrity alert'
+            ? 'Audit records verified'
+            : hasProblems ? 'Audit chain integrity alert' : 'Audit chain not verified'
       }
-      icon={ok ? ShieldCheck : AlertTriangle}
-      tone={ok ? 'green' : 'red'}
+      icon={hasProblems ? AlertTriangle : ShieldCheck}
+      tone={hasProblems ? 'red' : ok ? 'green' : 'slate'}
       action={
         <Btn
           label="Verify"
@@ -98,7 +101,7 @@ function ChainIntegrityCard({
         </Text>
       ) : (
         <Text className="text-xs text-slate-500">
-          Every state change is linked with SHA-256 to the previous entry of your organisation.
+          This check looks for missing or altered records in the audit log.
         </Text>
       )}
     </Panel>
@@ -106,11 +109,16 @@ function ChainIntegrityCard({
 }
 
 function AuditRow({ item, index }: { item: AuditLogItem; index: number }) {
+  const [expanded, setExpanded] = useState(false);
   const summary = summarizePayload(item.after) ?? summarizePayload(item.before);
   const actorLabel = item.actor ? item.actor.name : 'System';
 
   return (
-    <View
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ expanded }}
+      accessibilityHint={expanded ? 'Hide change details' : 'Show change details'}
+      onPress={() => setExpanded((value) => !value)}
       className={`px-4 py-3.5 ${index > 0 ? 'border-t border-slate-100' : ''}`}
     >
       <View className="flex-row items-start justify-between gap-2">
@@ -118,19 +126,19 @@ function AuditRow({ item, index }: { item: AuditLogItem; index: number }) {
           <Text className="text-sm font-semibold text-slate-800">
             {ACTION_LABEL[item.action] ?? item.action}
           </Text>
-          <Text className="mt-0.5 font-mono text-[11px] text-slate-400">
+          {expanded && <Text className="mt-0.5 text-xs text-slate-500">
             {item.action} · {item.entityType} ({item.entityId.slice(-8)})
-          </Text>
+          </Text>}
         </View>
         <View className="items-end gap-1">
-          <Badge
+          {expanded ? <Badge
             label={`#${item.seq}`}
             tone={item.hashed ? 'teal' : 'slate'}
-          />
+          /> : <ChevronDown size={16} color="#64748b" />}
         </View>
       </View>
 
-      {summary ? (
+      {expanded && summary ? (
         <Text
           numberOfLines={2}
           className="mt-1.5 rounded-lg bg-slate-50 px-2.5 py-1.5 font-mono text-[11px] text-slate-600"
@@ -146,7 +154,7 @@ function AuditRow({ item, index }: { item: AuditLogItem; index: number }) {
           timeStyle: 'short',
         })}
       </Text>
-    </View>
+    </Pressable>
   );
 }
 
@@ -160,6 +168,10 @@ export function AuditLogScreen() {
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [page, setPage] = useState(1);
+  const [showFilters, setShowFilters] = useState(false);
+  const [showVerification, setShowVerification] = useState(false);
+  const hasFilters = Boolean(entityType || action.trim() || from || to);
+  const invalidRange = Boolean(from && to && from > to);
 
   const params = new URLSearchParams({ page: String(page), limit: '25' });
   if (entityType) params.set('entityType', entityType);
@@ -170,14 +182,14 @@ export function AuditLogScreen() {
   const listQ = useQuery({
     queryKey: ['audit', entityType, action.trim(), from, to, page],
     queryFn: () => api<AuditLogPage>('GET', `/corp/audit?${params.toString()}`),
-    enabled: isFinance,
+    enabled: isFinance && !invalidRange,
     refetchInterval: live,
   });
 
   const verifyQ = useQuery({
     queryKey: ['audit', 'verify'],
     queryFn: () => api<AuditVerifyResult>('GET', '/corp/audit/verify'),
-    enabled: isFinance,
+    enabled: isFinance && showVerification,
   });
 
   if (me.isLoading) {
@@ -207,21 +219,30 @@ export function AuditLogScreen() {
   return (
     <Screen
       title="Audit Log"
-      subtitle="Insert-only, hash-chained record of decisions, payouts, exports, and settings"
+      subtitle="See who changed what and when."
       onRefresh={() => {
-        void listQ.refetch();
-        void verifyQ.refetch();
+        if (!invalidRange) void listQ.refetch();
+        if (showVerification) void verifyQ.refetch();
       }}
       refreshing={listQ.isRefetching}
     >
-      <Notice error={listQ.error ?? verifyQ.error} />
+      {invalidRange
+        ? <Notice error="Choose an end date on or after the start date." />
+        : <Notice error={listQ.error} onRetry={() => void listQ.refetch()} retrying={listQ.isFetching} />}
+      <View className="flex-row flex-wrap gap-2">
+        <Btn label={showFilters ? 'Hide filters' : hasFilters ? 'Edit filters' : 'Filter activity'} variant="ghost" onPress={() => setShowFilters(!showFilters)} />
+        <Btn label={showVerification ? 'Hide verification' : 'Verify audit log'} variant="ghost" onPress={() => setShowVerification(!showVerification)} />
+      </View>
+      {showVerification && <Notice error={verifyQ.error} />}
 
-      <ChainIntegrityCard
+      {showVerification && <ChainIntegrityCard
         verify={verifyQ.data}
         loading={verifyQ.isFetching}
         onRecheck={() => void verifyQ.refetch()}
-      />
+      />}
 
+      {showFilters && <Panel title="Filter activity">
+      <View className="gap-3">
       <View className="flex-row flex-wrap gap-2">
         {ENTITY_FILTERS.map((f) => (
           <Chip
@@ -273,14 +294,24 @@ export function AuditLogScreen() {
         </View>
       </View>
 
-      {listQ.isLoading ? (
+      {hasFilters && <Btn label="Clear filters" variant="ghost" onPress={() => {
+        setEntityType('');
+        setAction('');
+        setFrom('');
+        setTo('');
+        setPage(1);
+      }} />}
+      </View>
+      </Panel>}
+
+      {invalidRange ? null : listQ.isLoading ? (
         <Loading />
-      ) : items.length === 0 ? (
+      ) : listQ.isError && !listQ.data ? null : items.length === 0 ? (
         <Panel>
           <EmptyState
             icon={History}
             title="No matching audit entries"
-            text="Try clearing the action or date filters."
+            text={hasFilters ? 'Clear the filters to see more activity.' : 'Changes will appear here as they happen.'}
           />
         </Panel>
       ) : (

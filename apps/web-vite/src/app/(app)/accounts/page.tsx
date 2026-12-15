@@ -1,5 +1,7 @@
 import { Navigate } from 'react-router-dom';
-import { useRef, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
+import { accountFields, prepareAccounts } from '@repo/tabular-import/accounts';
+import { TabularFileImport } from '../../_components/TabularFileImport';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BookOpen, Plus, Upload } from 'lucide-react';
 import { api, ApiError } from '../../_lib/api';
@@ -52,9 +54,7 @@ function Accounts() {
   const [description, setDescription] = useState('');
   const [parentId, setParentId] = useState('');
   const [editing, setEditing] = useState<Account | null>(null);
-  const [csv, setCsv] = useState('');
   const [importResult, setImportResult] = useState<string | null>(null);
-  const fileRef = useRef<HTMLInputElement>(null);
 
   const create = useMutation({
     mutationFn: () => api('POST', '/corp/accounts', { code, name, description: description.trim() || null, parentId: parentId || null }),
@@ -75,10 +75,9 @@ function Accounts() {
   });
   const remove = useMutation({ mutationFn: (id: string) => api('DELETE', `/corp/accounts/${id}`), onSuccess: refresh });
   const importCsv = useMutation({
-    mutationFn: () => api<{ created: number }>('POST', '/corp/accounts/import', { csv }),
+    mutationFn: (csv: string) => api<{ created: number }>('POST', '/corp/accounts/import', { csv }),
     onSuccess: (r) => {
       setImportResult(`Imported ${r.created} accounts.`);
-      setCsv('');
       refresh();
     },
     onError: () => setImportResult(null),
@@ -192,36 +191,12 @@ function Accounts() {
             </form>
           </Panel>
 
-          <Panel title="Import from CSV" icon={Upload} tone="amber">
-            <p className="mb-3 text-xs text-slate-500">
-              Columns: <code>code,name,description,parentCode</code>. If any row has a problem, nothing is imported and every problem is listed.
-            </p>
-            <input
-              ref={fileRef}
-              type="file"
-              accept=".csv,text/csv"
-              className="mb-2 block w-full text-xs"
-              onChange={async (e) => {
-                const f = e.target.files?.[0];
-                if (f) setCsv(await f.text());
-                setImportResult(null);
-              }}
-            />
-            <textarea className={`${input} font-mono text-xs`} rows={5} value={csv} onChange={(e) => setCsv(e.target.value)} placeholder={'code,name,description,parentCode\n6120,Local travel,"Taxi, auto, metro",'} aria-label="CSV text" />
-            <Notice error={importCsv.error} />
-            {problems.length > 0 && (
-              <ul className="mt-2 max-h-40 list-disc space-y-1 overflow-auto pl-5 text-xs text-rose-700">
-                {problems.map((p, i) => (
-                  <li key={i}>
-                    Line {p.line}: {p.message}
-                  </li>
-                ))}
-              </ul>
-            )}
-            {importResult && <p className="mt-2 text-sm text-emerald-700">{importResult}</p>}
-            <button className={`${btnGhost} mt-3 w-full`} disabled={importCsv.isPending || !csv.trim()} onClick={() => importCsv.mutate()}>
-              {importCsv.isPending ? 'Importing…' : 'Import accounts'}
-            </button>
+          <Panel title="Import accounts" icon={Upload} tone="amber">
+            <TabularFileImport fields={accountFields}
+              prepare={(sheet, mapping, ignore) => prepareAccounts(sheet, mapping, (list.data ?? []).map((account) => account.code), ignore)}
+              onImport={importCsv.mutateAsync} busy={importCsv.isPending} ready={!!list.data}
+              error={importCsv.error} problems={problems} result={importResult}
+              onReset={() => { importCsv.reset(); setImportResult(null); }} />
           </Panel>
         </div>
       </div>

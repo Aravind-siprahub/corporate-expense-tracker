@@ -8,6 +8,9 @@ describe('expense state machine', () => {
     assert.ok(canTransition('DRAFT', 'PENDING_APPROVAL'));
     assert.ok(canTransition('DRAFT', 'WITHDRAWN'));
     assert.ok(canTransition('PENDING_APPROVAL', 'APPROVED'));
+    assert.ok(canTransition('PENDING_MANAGER_APPROVAL', 'PENDING_FINANCE_APPROVAL'));
+    assert.ok(!canTransition('PENDING_MANAGER_APPROVAL', 'APPROVED'));
+    assert.ok(canTransition('PENDING_FINANCE_APPROVAL', 'APPROVED'));
     assert.ok(canTransition('PENDING_APPROVAL', 'NEEDS_CLARIFICATION'));
     assert.ok(canTransition('NEEDS_CLARIFICATION', 'PENDING_APPROVAL'));
     assert.ok(!canTransition('DRAFT', 'APPROVED'), 'a draft cannot skip approval');

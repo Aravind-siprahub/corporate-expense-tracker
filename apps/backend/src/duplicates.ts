@@ -3,9 +3,11 @@
 // This only INFORMS: employees, approvers and finance see the warning. Whether a duplicate must be blocked or sent for
 // review is a company decision, made with the existing "possible duplicate" policy rule (DUPLICATE_WINDOW), not here.
 import prisma from '@repo/db';
+import type { Prisma } from '@repo/db';
+import { PENDING_STATUSES } from './expenseState';
 
 /** An expense in these states is a live claim. Drafts, withdrawn and rejected ones do not count as "already claimed". */
-const LIVE = ['NEEDS_CONFIRMATION', 'PENDING_APPROVAL', 'NEEDS_CLARIFICATION', 'APPROVED'] as const;
+const LIVE = ['NEEDS_CONFIRMATION', ...PENDING_STATUSES, 'NEEDS_CLARIFICATION', 'APPROVED'] as const;
 
 export type DuplicateReason =
   | 'SAME_FILE' // the very same receipt file was uploaded before
@@ -43,7 +45,11 @@ export async function findDuplicates(q: DuplicateQuery): Promise<DuplicateMatch[
   const found = new Map<string, DuplicateMatch>();
   const day = new Date(`${q.expenseDate}T00:00:00.000Z`);
   const select = { id: true, merchant: true, amountMinor: true, expenseDate: true, status: true, submitterId: true } as const;
-  const base = { organizationId: q.orgId, status: { in: [...LIVE] }, ...(q.expenseId ? { id: { not: q.expenseId } } : {}) };
+  const base: Prisma.ExpenseWhereInput = {
+    organizationId: q.orgId,
+    status: { notIn: ['DRAFT', 'REJECTED', 'WITHDRAWN'] },
+    ...(q.expenseId ? { id: { not: q.expenseId } } : {}),
+  };
   const add = (reason: DuplicateReason, e: { id: string; merchant: string; amountMinor: number; expenseDate: Date; status: string; submitterId: string }) => {
     // The strongest reason wins when one expense matches in several ways.
     if (found.has(e.id)) return;

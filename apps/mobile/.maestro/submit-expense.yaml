@@ -1,0 +1,20 @@
+appId: com.corpexpense.tracker.mobile
+---
+- runFlow: sign-in.yaml
+- tapOn: "Add expense"
+- tapOn: "Merchant"
+- inputText: ${STAGING_MERCHANT}
+- tapOn: "Amount in rupees"
+- inputText: "100"
+- hideKeyboard
+- scrollUntilVisible:
+    element: "Business purpose"
+- tapOn: "Business purpose"
+- inputText: "Staging release verification"
+- hideKeyboard
+- scrollUntilVisible:
+    element: "Submit for approval"
+- tapOn: "Submit for approval"
+- extendedWaitUntil:
+    visible: "Expense Details"
+    timeout: 60000

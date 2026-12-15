@@ -22,6 +22,7 @@ const memberView = (m: {
   id: string;
   role: OrgRole;
   managerId: string | null;
+  departmentId: string | null;
   employeeCode: string | null;
   active: boolean;
   user: { name: string; email: string };
@@ -31,6 +32,7 @@ const memberView = (m: {
   email: m.user.email,
   role: m.role,
   managerId: m.managerId,
+  departmentId: m.departmentId,
   employeeCode: m.employeeCode,
   active: m.active,
 });
@@ -242,7 +244,7 @@ employees.patch(
   requireOrg,
   requireRole('FINANCE_ADMIN'),
   wrap(async (req, res) => {
-    const body = parse<{ role?: OrgRole; managerId?: string | null; employeeCode?: string | null; active?: boolean }>(
+    const body = parse<{ role?: OrgRole; managerId?: string | null; departmentId?: string | null; employeeCode?: string | null; active?: boolean }>(
       UpdateEmployeeSchema,
       req.body,
     );
@@ -264,12 +266,17 @@ employees.patch(
         await assertNotLastFinanceAdmin(orgId, target.id, tx);
       }
       if (body.managerId) await assertValidManager(orgId, body.managerId, target.id, tx);
+      if (body.departmentId && !(await tx.department.findFirst({
+        where: { id: body.departmentId, organizationId: orgId },
+        select: { id: true },
+      }))) throw new HttpError(404, 'Department not found');
 
       const after = await tx.orgMember.update({
         where: { id: target.id },
         data: {
           ...(body.role !== undefined ? { role: body.role } : {}),
           ...(body.managerId !== undefined ? { managerId: body.managerId } : {}),
+          ...(body.departmentId !== undefined ? { departmentId: body.departmentId } : {}),
           ...(body.employeeCode !== undefined ? { employeeCode: body.employeeCode } : {}),
           ...(body.active !== undefined ? { active: body.active } : {}),
         },
@@ -281,8 +288,8 @@ employees.patch(
         action: 'employee.updated',
         entityType: 'OrgMember',
         entityId: target.id,
-        before: { role: target.role, managerId: target.managerId, employeeCode: target.employeeCode, active: target.active },
-        after: { role: after.role, managerId: after.managerId, employeeCode: after.employeeCode, active: after.active },
+        before: { role: target.role, managerId: target.managerId, departmentId: target.departmentId, employeeCode: target.employeeCode, active: target.active },
+        after: { role: after.role, managerId: after.managerId, departmentId: after.departmentId, employeeCode: after.employeeCode, active: after.active },
         ip: clientIp(req),
       });
       return after;

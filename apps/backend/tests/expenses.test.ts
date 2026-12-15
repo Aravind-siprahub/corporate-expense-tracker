@@ -40,6 +40,18 @@ describe('manual expense submission', () => {
   };
 
   describe('creating', () => {
+    it('replays concurrent requests for the same expense without duplicating the record', async () => {
+      const payload = good({ requestId: 'finance-qa-retry-0001' });
+      const results = await Promise.all([
+        t.call('POST', '/corp/expenses', emp.token, payload),
+        t.call('POST', '/corp/expenses', emp.token, payload),
+      ]);
+      assert.deepEqual(results.map((r) => r.status).sort(), [200, 201]);
+      assert.equal(results[0].body.id, results[1].body.id);
+      const otherMember = await t.call('POST', '/corp/expenses', emp2.token, payload);
+      assert.equal(otherMember.status, 201);
+      assert.notEqual(otherMember.body.id, results[0].body.id);
+    });
     it('saves a draft with the right fields and records who/where', async () => {
       const e = await create(emp);
       assert.equal(e.status, 'DRAFT');
@@ -50,7 +62,7 @@ describe('manual expense submission', () => {
     });
     it('submit:true goes straight to pending approval and never auto-approves', async () => {
       const e = await create(emp, { submit: true, amountMinor: 100 });
-      assert.equal(e.status, 'PENDING_APPROVAL');
+      assert.equal(e.status, 'PENDING_MANAGER_APPROVAL');
       assert.ok(e.submittedAt);
     });
     it('rejects bad input with readable messages', async () => {
@@ -155,7 +167,7 @@ describe('manual expense submission', () => {
     it('draft → submit → withdraw, with a timeline', async () => {
       const e = await create(emp);
       const s = await t.call('POST', `/corp/expenses/${e.id}/submit`, emp.token);
-      assert.equal(s.body.status, 'PENDING_APPROVAL');
+      assert.equal(s.body.status, 'PENDING_MANAGER_APPROVAL');
       assert.equal((await t.call('POST', `/corp/expenses/${e.id}/submit`, emp.token)).status, 409, 'cannot submit twice');
       const w = await t.call('POST', `/corp/expenses/${e.id}/withdraw`, emp.token);
       assert.equal(w.body.status, 'WITHDRAWN');
@@ -184,7 +196,7 @@ describe('manual expense submission', () => {
       const e = await create(emp, { submit: true });
       await t.prisma.expense.update({ where: { id: e.id }, data: { status: 'NEEDS_CLARIFICATION' } });
       const r = await t.call('PATCH', `/corp/expenses/${e.id}`, emp.token, { businessPurpose: 'Client meeting at Pune office' });
-      assert.equal(r.body.status, 'PENDING_APPROVAL');
+      assert.equal(r.body.status, 'PENDING_MANAGER_APPROVAL');
     });
   });
 
@@ -203,18 +215,18 @@ describe('manual expense submission', () => {
     it('editing a key field of a submitted expense keeps it pending and audits the reset with before/after', async () => {
       const e = await create(emp, { submit: true });
       const r = await t.call('PATCH', `/corp/expenses/${e.id}`, emp.token, { amountMinor: 99900 });
-      assert.equal(r.body.status, 'PENDING_APPROVAL');
+      assert.equal(r.body.status, 'PENDING_MANAGER_APPROVAL');
       const d = await t.call('GET', `/corp/expenses/${e.id}`, emp.token);
       const ev = d.body.timeline.find((x: any) => x.action === 'expense.updated');
       assert.equal(ev.before.amountMinor, 45000);
       assert.equal(ev.after.amountMinor, 99900);
       assert.equal(ev.after.approvalReset, true);
     });
-    it('a non-key edit of a submitted expense does not reset approval', async () => {
+    it('editing a submitted expense routes the revised version for review', async () => {
       const e = await create(emp, { submit: true });
       await t.call('PATCH', `/corp/expenses/${e.id}`, emp.token, { projectRef: 'PRJ-1' });
       const d = await t.call('GET', `/corp/expenses/${e.id}`, emp.token);
-      assert.equal(d.body.timeline.find((x: any) => x.action === 'expense.updated').after.approvalReset, false);
+      assert.equal(d.body.timeline.find((x: any) => x.action === 'expense.updated').after.approvalReset, true);
     });
     it('cross-field rules apply to the result of the edit', async () => {
       const e = await create(emp, { amountMinor: 10000, taxTotalMinor: 1800 });

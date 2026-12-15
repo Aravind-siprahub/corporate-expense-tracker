@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Eye, EyeOff } from 'lucide-react-native';
+import { ForgotPasswordSchema, LoginSchema, RegisterSchema, ResetPasswordSchema } from '@repo/validators';
 import { api } from '../lib/api';
 import { useSession } from '../session';
 import { Btn, Field, Notice, colors, cardShadow } from '../ui';
@@ -53,6 +54,7 @@ export function PasswordField({
   returnKeyType,
   onSubmitEditing,
   isNew = false,
+  editable = true,
 }: {
   label?: string;
   value: string;
@@ -63,6 +65,7 @@ export function PasswordField({
   onSubmitEditing?: () => void;
   /** True when choosing a new password (enables the OS "suggest strong password" flow). */
   isNew?: boolean;
+  editable?: boolean;
 }) {
   const [show, setShow] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -78,6 +81,7 @@ export function PasswordField({
           placeholder={placeholder}
           placeholderTextColor={colors.faint}
           secureTextEntry={!show}
+          editable={editable}
           autoCapitalize="none"
           autoCorrect={false}
           autoComplete={isNew ? 'new-password' : 'current-password'}
@@ -111,16 +115,19 @@ export function AuthScreen() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Error | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [invalid, setInvalid] = useState<{ field: string; message: string } | null>(null);
   const nameRef = useRef<InputRef>(null);
   const emailRef = useRef<InputRef>(null);
   const codeRef = useRef<InputRef>(null);
   const passRef = useRef<InputRef>(null);
 
   const go = (m: Mode) => {
+    if (busy) return;
     setMode(m);
+    setInvalid(null);
     setError(null);
     setInfo(null);
   };
@@ -129,6 +136,28 @@ export function AuthScreen() {
     if (busy) return;
     setError(null);
     setInfo(null);
+    const validated = {
+      login: LoginSchema,
+      register: RegisterSchema,
+      forgot: ForgotPasswordSchema,
+      reset: ResetPasswordSchema,
+    }[mode].safeParse({ name, email, password, code, newPassword: password });
+    if (!validated.success) {
+      const field = String(validated.error.issues[0]?.path[0]);
+      const feedback = {
+        name: { ref: nameRef, message: 'Enter your full name (2 to 80 characters).' },
+        email: { ref: emailRef, message: 'Enter a valid email address.' },
+        code: { ref: codeRef, message: 'Enter the reset code from your email (6 to 20 characters).' },
+        password: { ref: passRef, message: mode === 'login' ? 'Enter your password.' : 'Use 8 to 128 characters.' },
+        newPassword: { ref: passRef, message: 'Use 8 to 128 characters.' },
+      }[field];
+      if (feedback) {
+        setInvalid({ field, message: feedback.message });
+        feedback.ref.current?.focus();
+      }
+      return;
+    }
+    setInvalid(null);
     setBusy(true);
     try {
       if (mode === 'forgot') {
@@ -151,7 +180,7 @@ export function AuthScreen() {
         return; // the screen unmounts once signed in
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Something went wrong');
+      setError(e instanceof Error ? e : new Error('Something went wrong. Please try again.'));
     }
     setBusy(false);
   }
@@ -159,6 +188,10 @@ export function AuthScreen() {
   const label = { login: 'Log In', register: 'Create Account', forgot: 'Send reset code', reset: 'Change password' }[mode];
   const strength = getPasswordStrength(password);
   const head = HEADINGS[mode];
+  const fieldError = (...fields: string[]) =>
+    invalid && fields.includes(invalid.field) ? <Notice error={invalid.message} /> : null;
+  const clearField = (...fields: string[]) =>
+    setInvalid((current) => current && fields.includes(current.field) ? null : current);
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.page }}>
@@ -188,7 +221,7 @@ export function AuthScreen() {
                   ref={nameRef}
                   label="Full name"
                   value={name}
-                  onChangeText={setName}
+                  onChangeText={(value) => { setName(value); clearField('name'); }}
                   placeholder="Priya Sharma"
                   autoComplete="name"
                   textContentType="name"
@@ -197,11 +230,12 @@ export function AuthScreen() {
                   onSubmitEditing={() => emailRef.current?.focus()}
                 />
               )}
+              {fieldError('name')}
               <RefField
                 ref={emailRef}
                 label={mode === 'forgot' ? undefined : 'Email'}
                 value={email}
-                onChangeText={setEmail}
+                onChangeText={(value) => { setEmail(value); clearField('email'); }}
                 keyboardType="email-address"
                 autoCapitalize="none"
                 autoCorrect={false}
@@ -216,12 +250,13 @@ export function AuthScreen() {
                   else passRef.current?.focus();
                 }}
               />
+              {fieldError('email')}
               {mode === 'reset' && (
                 <RefField
                   ref={codeRef}
                   label="Reset code from your email"
                   value={code}
-                  onChangeText={setCode}
+                  onChangeText={(value) => { setCode(value); clearField('code'); }}
                   autoCapitalize="characters"
                   autoCorrect={false}
                   textContentType="oneTimeCode"
@@ -231,18 +266,20 @@ export function AuthScreen() {
                   onSubmitEditing={() => passRef.current?.focus()}
                 />
               )}
+              {fieldError('code')}
               {mode !== 'forgot' && (
                 <View>
                   <PasswordField
                     label={mode === 'reset' ? 'New password' : 'Password'}
                     value={password}
-                    onChangeText={setPassword}
+                    onChangeText={(value) => { setPassword(value); clearField('password', 'newPassword'); }}
                     placeholder={mode === 'login' ? 'Your password' : 'At least 8 characters'}
                     inputRef={passRef}
                     isNew={mode !== 'login'}
                     returnKeyType="done"
                     onSubmitEditing={submit}
                   />
+                  {fieldError('password', 'newPassword')}
                   {mode === 'register' && password.length > 0 && (
                     <View className="mt-2 gap-1" accessible accessibilityLabel={`Password strength: ${strength.label}`}>
                       <View className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
